@@ -15,6 +15,7 @@ const REDIRECT = 'https://client.example/callback?connection=one';
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const challenge = (value: string) => createHash('sha256').update(value).digest('base64url');
 const epoch = () => Math.floor(Date.now() / 1000);
+const NEVER = 253_402_300_799;
 type ObjectBody = Record<string, unknown>;
 type Browser = { cookie: string; csrf?: string };
 type Client = { client_id: string; redirect_uris: string[]; scope: string; client_secret?: string; client_secret_expires_at?: number; token_endpoint_auth_method?: string };
@@ -287,7 +288,7 @@ test('confidential DCR uses client_secret_post for code exchange, refresh and re
   assert.notEqual(renewed.access_token, tokens.access_token);
   await error(await f.mcp(tokens.access_token), 401, 'invalid_token');
   const expiry = Number(f.db.prepare('SELECT expires_at FROM auth_refresh_tokens WHERE token_hash = ?').get(tokenHash)!.expires_at);
-  assert.ok(expiry >= epoch() + 30 * 86400 - 1);
+  assert.equal(expiry, NEVER);
   assert.equal(f.db.prepare('SELECT expires_at FROM auth_grants WHERE grant_id = ?').get(grantId)!.expires_at, expiry);
 
   const revocation = { client_id: client.client_id, token: renewed.refresh_token };
@@ -306,7 +307,7 @@ test('confidential DCR uses client_secret_post for code exchange, refresh and re
   assert.equal((await f.mcp(publicClient.tokens.access_token)).status, 200);
 });
 
-test('only Gemini relay clients use persistent refresh, and an expired refresh token stays expired', async t => {
+test('every client keeps a stable permanent refresh token, and an expired refresh token stays expired', async t => {
   const f = await fixture(t);
   const redirect = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-0123456789abcdef01234567';
   for (const [redirectUris, authentication] of [
@@ -325,7 +326,7 @@ test('only Gemini relay clients use persistent refresh, and an expired refresh t
     } else {
       const refreshed = await f.refresh(client, tokens.refresh_token, credentials);
       assert.equal(refreshed.status, 200);
-      assert.notEqual((await refreshed.json()).refresh_token, tokens.refresh_token);
+      assert.equal((await refreshed.json()).refresh_token, tokens.refresh_token);
     }
   }
 });
@@ -499,7 +500,8 @@ test('authorization-code token exchange stores only hashes and sessions cannot s
   const access = f.db.prepare('SELECT * FROM auth_access_tokens').get()!;
   const refresh = f.db.prepare('SELECT * FROM auth_refresh_tokens').get()!;
   assert.equal(access.token_hash, sha(tokens.access_token)); assert.equal(refresh.token_hash, sha(tokens.refresh_token));
-  assert.equal(access.resource, f.origin + '/mcp'); assert.equal(Number(refresh.expires_at) - epoch(), 30 * 86400);
+  assert.equal(access.resource, f.origin + '/mcp'); assert.equal(Number(refresh.expires_at), NEVER);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_grants').get()!.expires_at), NEVER);
   assert.equal(f.db.prepare('SELECT code_hash FROM auth_codes').get()!.code_hash, sha(raw));
   for (const table of ['auth_settings', 'auth_clients', 'auth_sessions', 'auth_pending', 'auth_codes', 'auth_grants', 'auth_access_tokens', 'auth_refresh_tokens']) {
     const dump = JSON.stringify(f.db.prepare(`SELECT * FROM ${table}`).all());
@@ -556,25 +558,55 @@ test('expired codes, sessions and access tokens are rejected; stored audience an
   await error(await f.request('/api/v1/session', {}, browser), 401, 'unauthorized');
 });
 
-test('refresh rotates, downscopes irreversibly, invalidates prior access and detects reuse of the family', async t => {
+test('refresh keeps a permanent token, downscopes irreversibly, invalidates prior access and tolerates retries', async t => {
   const f = await fixture(t);
   const { client, tokens } = await f.grant();
   await error(await f.refresh(client, tokens.refresh_token, { resource: f.origin + '/other' }), 400, 'invalid_target');
   await error(await f.refresh(client, tokens.refresh_token, { scope: 'admin' }), 400, 'invalid_scope');
   const other = await f.register();
   await error(await f.refresh(other, tokens.refresh_token), 400, 'invalid_grant');
+  // Simulate a connection whose grant was issued under the old 30-day cap and is about to lapse.
+  f.db.prepare('UPDATE auth_refresh_tokens SET expires_at = ?').run(epoch() + 60);
+  f.db.prepare('UPDATE auth_grants SET expires_at = ?').run(epoch() + 60);
   const response = await f.refresh(client, tokens.refresh_token, { scope: 'health.read' });
   assert.equal(response.status, 200);
-  const rotated = await response.json() as Tokens;
-  assert.notEqual(rotated.refresh_token, tokens.refresh_token);
-  assert.equal(rotated.scope, 'health.read');
-  assert.equal(f.db.prepare('SELECT count(DISTINCT expires_at) AS n FROM auth_refresh_tokens').get()!.n, 1);
+  const renewed = await response.json() as Tokens;
+  assert.equal(renewed.refresh_token, tokens.refresh_token);
+  assert.equal(renewed.scope, 'health.read');
+  assert.equal(renewed.expires_in, 3600);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_refresh_tokens').get()!.expires_at), NEVER);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_grants').get()!.expires_at), NEVER);
   await error(await f.mcp(tokens.access_token), 401, 'invalid_token');
-  assert.equal((await f.mcp(rotated.access_token)).status, 200);
-  await error(await f.refresh(client, rotated.refresh_token, { scope: 'health.read health.write' }), 400, 'invalid_scope');
-  await error(await f.refresh(client, tokens.refresh_token), 400, 'invalid_grant');
-  await error(await f.mcp(rotated.access_token), 401, 'invalid_token');
-  await error(await f.refresh(client, rotated.refresh_token), 400, 'invalid_grant');
+  assert.equal((await f.mcp(renewed.access_token)).status, 200);
+  await error(await f.refresh(client, renewed.refresh_token, { scope: 'health.read health.write' }), 400, 'invalid_scope');
+  // A retried or concurrent refresh with the same token keeps the connection alive.
+  const retried = await f.refresh(client, tokens.refresh_token);
+  assert.equal(retried.status, 200);
+  const latest = await retried.json() as Tokens;
+  assert.equal(latest.scope, 'health.read');
+  assert.equal((await f.mcp(latest.access_token)).status, 200);
+  // A token rotated out by an older release is rejected without revoking the live connection.
+  f.db.prepare('INSERT INTO auth_refresh_tokens SELECT ?, grant_id, client_id, scope, resource, expires_at, ? FROM auth_refresh_tokens LIMIT 1')
+    .run(sha('legacy-rotated'), epoch());
+  await error(await f.refresh(client, 'legacy-rotated'), 400, 'invalid_grant');
+  assert.equal((await f.mcp(latest.access_token)).status, 200);
+});
+
+test('restart upgrades live 30-day connections to permanent ones and leaves dead ones alone', async t => {
+  const f = await fixture(t);
+  const live = await f.grant();
+  const revoked = await f.grant();
+  const liveGrant = f.db.prepare('SELECT grant_id FROM auth_refresh_tokens WHERE token_hash = ?').get(sha(live.tokens.refresh_token))!.grant_id;
+  const revokedGrant = f.db.prepare('SELECT grant_id FROM auth_refresh_tokens WHERE token_hash = ?').get(sha(revoked.tokens.refresh_token))!.grant_id;
+  const legacy = epoch() + 3600;
+  f.db.prepare('UPDATE auth_refresh_tokens SET expires_at = ?').run(legacy);
+  f.db.prepare('UPDATE auth_grants SET expires_at = ?').run(legacy);
+  f.db.prepare('UPDATE auth_grants SET revoked_at = ? WHERE grant_id = ?').run(epoch(), revokedGrant);
+  createAuth(express(), f.db, { publicUrl: f.origin, adminPassword: PASSWORD });
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_grants WHERE grant_id = ?').get(liveGrant)!.expires_at), NEVER);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_refresh_tokens WHERE grant_id = ?').get(liveGrant)!.expires_at), NEVER);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_grants WHERE grant_id = ?').get(revokedGrant)!.expires_at), legacy);
+  assert.equal(Number(f.db.prepare('SELECT expires_at FROM auth_refresh_tokens WHERE grant_id = ?').get(revokedGrant)!.expires_at), legacy);
 });
 
 test('refresh expiry is enforced and a client without a refresh grant receives no refresh token', async t => {
@@ -613,7 +645,7 @@ test('persistent per-peer limits reject login and registration floods despite sp
   assert.equal((await f.json('/api/v1/login', { password: PASSWORD })).status, 200);
 });
 
-test('clients, sessions, tokens and used-refresh detection survive a real SQLite close/reopen', async t => {
+test('clients, sessions and permanent refresh tokens survive a real SQLite close/reopen', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'boji-auth-'));
   const file = join(dir, 'auth.sqlite');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -628,8 +660,12 @@ test('clients, sessions, tokens and used-refresh detection survive a real SQLite
   assert.equal(second.db.prepare('SELECT count(*) AS n FROM auth_clients').get()!.n, 1);
   assert.equal((await second.request('/api/v1/session', {}, browser)).status, 200);
   assert.equal((await second.mcp(rotated.access_token)).status, 200);
-  await error(await second.refresh(client, tokens.refresh_token), 400, 'invalid_grant');
+  const again = await second.refresh(client, tokens.refresh_token);
+  assert.equal(again.status, 200);
+  const renewed = await again.json() as Tokens;
+  assert.equal(renewed.refresh_token, tokens.refresh_token);
   await error(await second.mcp(rotated.access_token), 401, 'invalid_token');
+  assert.equal((await second.mcp(renewed.access_token)).status, 200);
   await second.close();
 });
 
@@ -754,10 +790,15 @@ test('concurrent consent/code/refresh requests cannot create independent replaya
   const issued = await exchange.find(response => response.status === 200)!.json() as Tokens;
   await error(await f.mcp(issued.access_token), 401, 'invalid_token');
   const { client: fresh, tokens } = await f.grant();
+  const grantsBefore = f.db.prepare('SELECT count(*) AS n FROM auth_grants').get()!.n;
   const refreshed = await Promise.all([f.refresh(fresh, tokens.refresh_token), f.refresh(fresh, tokens.refresh_token)]);
-  assert.deepEqual(refreshed.map(response => response.status).sort(), [200, 400]);
-  const rotated = await refreshed.find(response => response.status === 200)!.json() as Tokens;
-  await error(await f.mcp(rotated.access_token), 401, 'invalid_token');
+  // Concurrent refreshes both succeed on the same grant, so a racing client is never logged out.
+  assert.deepEqual(refreshed.map(response => response.status), [200, 200]);
+  const bodies = await Promise.all(refreshed.map(response => response.json() as Promise<Tokens>));
+  assert.ok(bodies.every(body => body.refresh_token === tokens.refresh_token));
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM auth_grants').get()!.n, grantsBefore);
+  const live = await Promise.all(bodies.map(async body => (await f.mcp(body.access_token)).status));
+  assert.deepEqual(live.sort(), [200, 401]);
 });
 
 

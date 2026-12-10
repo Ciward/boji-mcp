@@ -9,7 +9,8 @@ const ADVERTISED_SCOPES = [FULL_SCOPE, ...SCOPES];
 const CLIENT_AUTH_METHODS = ['none', 'client_secret_post'];
 const HOUR = 3_600;
 const DAY = 24 * HOUR;
-const REFRESH_LIFETIME = 30 * DAY;
+// Authorized refresh-capable connections never expire; only revocation, a password change or deletion ends them.
+const NEVER = 253_402_300_799; // 9999-12-31T23:59:59Z
 const SCRYPT = { N: 16_384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => randomBytes(32).toString('base64url');
@@ -176,6 +177,12 @@ export function createAuth(app: Express, db: DatabaseSync, config: { publicUrl: 
       }
     }
     db.prepare('INSERT OR REPLACE INTO auth_settings VALUES (1, ?, ?)').run(issuer, encodedPassword);
+    // Upgrade still-live refresh grants issued under the former 30-day cap to permanent ones.
+    const timestamp = now();
+    db.prepare(`UPDATE auth_grants SET expires_at = ? WHERE revoked_at IS NULL AND expires_at > ? AND expires_at < ? AND grant_id IN
+      (SELECT grant_id FROM auth_refresh_tokens WHERE used_at IS NULL AND expires_at > ?)`).run(NEVER, timestamp, NEVER, timestamp);
+    db.prepare(`UPDATE auth_refresh_tokens SET expires_at = ? WHERE used_at IS NULL AND expires_at > ? AND expires_at < ? AND grant_id IN
+      (SELECT grant_id FROM auth_grants WHERE revoked_at IS NULL AND expires_at = ?)`).run(NEVER, timestamp, NEVER, NEVER);
   });
   async function validPassword(value: unknown): Promise<boolean> {
     if (typeof value !== 'string' || Buffer.byteLength(value) > 1024 || !value.length) return false;
@@ -581,7 +588,7 @@ export function createAuth(app: Express, db: DatabaseSync, config: { publicUrl: 
       if (code.used_at !== null) { if (code.grant_id) revoke(code.grant_id); throw new OAuthError('invalid_grant', 'Authorization code was already used'); }
       const tokens = transaction(() => {
         const grant: Grant = { grant_id: random(), client_id: client.client_id, scope: granted, resource,
-          expires_at: now() + ((JSON.parse(client.grant_types) as string[]).includes('refresh_token') ? REFRESH_LIFETIME : HOUR), revoked_at: null };
+          expires_at: (JSON.parse(client.grant_types) as string[]).includes('refresh_token') ? NEVER : now() + HOUR, revoked_at: null };
         const consumed = db.prepare('UPDATE auth_codes SET used_at = ?, grant_id = ? WHERE code_hash = ? AND used_at IS NULL').run(now(), grant.grant_id, code.code_hash);
         if (consumed.changes !== 1) throw new OAuthError('invalid_grant', 'Authorization code was already used');
         db.prepare('INSERT INTO auth_grants VALUES (?, ?, ?, ?, ?, NULL)').run(grant.grant_id, client.client_id, granted, resource, grant.expires_at);
@@ -597,27 +604,22 @@ export function createAuth(app: Express, db: DatabaseSync, config: { publicUrl: 
           token.client_id !== client.client_id || grant.client_id !== client.client_id || token.resource !== resource || grant.resource !== resource) {
         throw new OAuthError('invalid_grant', 'Invalid refresh token');
       }
-      if (token.used_at !== null) { revoke(grant.grant_id); throw new OAuthError('invalid_grant', 'Refresh token reuse; grant revoked'); }
+      // Tokens rotated out by older releases stay invalid, but presenting one no longer revokes the live connection.
+      if (token.used_at !== null) throw new OAuthError('invalid_grant', 'Refresh token was already rotated');
       allowedScopes(token.scope, grant.scope);
       const scope = allowedScopes(scopeRequested ?? token.scope, token.scope).join(' ');
       allowedScopes(scope, client.scope);
-      const tokens = transaction(() => {
-        if (isGeminiConfidentialClient(client)) {
-          const timestamp = now();
-          const expiry = timestamp + REFRESH_LIFETIME;
-          const renewed = db.prepare(`UPDATE auth_refresh_tokens SET scope = ?, expires_at = ?
-            WHERE token_hash = ? AND used_at IS NULL AND scope = ? AND expires_at > ?`)
-            .run(scope, expiry, token.token_hash, token.scope, timestamp);
-          const active = db.prepare(`UPDATE auth_grants SET expires_at = ?
-            WHERE grant_id = ? AND revoked_at IS NULL AND expires_at > ?`).run(expiry, grant.grant_id, timestamp);
-          if (renewed.changes !== 1 || active.changes !== 1) throw new OAuthError('invalid_grant', 'Invalid refresh token');
-          db.prepare('DELETE FROM auth_access_tokens WHERE grant_id = ?').run(grant.grant_id);
-          return { ...issue({ ...grant, expires_at: expiry }, scope, false), refresh_token: raw };
-        }
-        const consumed = db.prepare('UPDATE auth_refresh_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').run(now(), token.token_hash);
-        if (consumed.changes !== 1) throw new OAuthError('invalid_grant', 'Refresh token was already used');
+      const tokens = transaction((): Fields => {
+        // A stable, permanent refresh token: no rotation races can log a client out, and the grant never expires.
+        const timestamp = now();
+        const renewed = db.prepare(`UPDATE auth_refresh_tokens SET scope = ?, expires_at = ?
+          WHERE token_hash = ? AND used_at IS NULL AND scope = ? AND expires_at > ?`)
+          .run(scope, NEVER, token.token_hash, token.scope, timestamp);
+        const active = db.prepare(`UPDATE auth_grants SET expires_at = ?
+          WHERE grant_id = ? AND revoked_at IS NULL AND expires_at > ?`).run(NEVER, grant.grant_id, timestamp);
+        if (renewed.changes !== 1 || active.changes !== 1) throw new OAuthError('invalid_grant', 'Invalid refresh token');
         db.prepare('DELETE FROM auth_access_tokens WHERE grant_id = ?').run(grant.grant_id);
-        return issue(grant, scope, true);
+        return { ...issue({ ...grant, expires_at: NEVER }, scope, false), refresh_token: raw };
       });
       console.info(JSON.stringify({ event: 'boji.auth', action: 'token_issued', grant_type: type, scope: tokens.scope, expires_in: tokens.expires_in }));
       res.json(tokens);

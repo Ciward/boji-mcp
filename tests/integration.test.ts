@@ -61,7 +61,7 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
    saveCodeVerifier:()=>assert.fail('refresh must not start a new PKCE flow'),codeVerifier:()=>assert.fail('refresh must not use a PKCE verifier'),
   }}));
   try{
-   assert.equal(refreshes,1);assert.notEqual(currentTokens.access_token,tokens.access_token);assert.notEqual(currentTokens.refresh_token,tokens.refresh_token);
+   assert.equal(refreshes,1);assert.notEqual(currentTokens.access_token,tokens.access_token);assert.equal(currentTokens.refresh_token,tokens.refresh_token);
    assert.equal(currentTokens.scope,requestedScope);
    const renewed=await refreshedClient.callTool({name:'boji_get_context',arguments:{}});assert.equal(renewed.isError,undefined);
   }finally{await refreshedClient.close();}
