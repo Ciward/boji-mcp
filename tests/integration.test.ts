@@ -80,6 +80,8 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
   assert.equal((await call('/ingest/v1/'+source.source.id,{data:{metrics:[]}}, {Authorization:'Bearer '+tokens.access_token})).status,401);
   assert.equal((await call('/mcp',{}, {Authorization:'Bearer '+source.token})).status,401);
   const bridge=await call('/ingest/v1/'+source.source.id,{data:{metrics:[{name:'step_count',units:'count',data:[{qty:1234,date:'2026-10-20 12:00:00 +0800'}]}]}},{Authorization:'Bearer '+source.token});assert.equal(bridge.status,200,await bridge.text());
+  assert.equal((await call('/api/v1/sources/'+source.source.id,{enabled:false},{Cookie:cookie,Origin:base,'X-CSRF-Token':csrf},'PUT')).status,200);
+  assert.equal((await call('/api/v1/sources/'+source.source.id+'/enabled',{enabled:true},{Cookie:cookie,Origin:base,'X-CSRF-Token':csrf},'PUT')).status,200);
   const fullTokens=await authorize('health.full');
   assert.equal(fullTokens.scope,'health.full');
   const fullClient=new Client({name:'boji-full-scope-regression',version:'1'});
@@ -90,6 +92,15 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
    const created=await fullClient.callTool({name:'boji_record_meal',arguments:{idempotency_key:'full-scope-create-0001',meal}});
    assert.equal((created.structuredContent as {persisted?:boolean} | undefined)?.persisted,true);
   }finally{await fullClient.close();}
+  const oauthClients=await (await call('/api/v1/oauth/clients',undefined,{Cookie:cookie})).json() as {mcp_url:string;grants:Array<{grant_id:string;client_name:string;permanent:boolean}>};
+  assert.equal(oauthClients.mcp_url,base+'/mcp');
+  assert.ok(oauthClients.grants.length>=2);
+  assert.ok(oauthClients.grants.every(g=>g.permanent===true));
+  const rawOAuthJson=JSON.stringify(oauthClients);
+  assert.ok(!rawOAuthJson.includes(fullTokens.access_token) && !rawOAuthJson.includes(fullTokens.refresh_token));
+  const grantToRevoke=oauthClients.grants[0]!;
+  assert.equal((await call('/api/v1/oauth/grants/'+encodeURIComponent(grantToRevoke.grant_id)+'/revoke',{},{Cookie:cookie,Origin:base,'X-CSRF-Token':csrf})).status,200);
+  assert.equal((await call('/mcp',{jsonrpc:'2.0',id:'revoked-check',method:'tools/list'},{Authorization:'Bearer '+fullTokens.access_token})).status,401);
   const readTokens=await authorize('health.read');
   const readonlyClient=new Client({name:'boji-readonly-regression',version:'1'});
   await readonlyClient.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+readTokens.access_token}}}));
@@ -111,7 +122,7 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
    assert.equal(store.db.prepare('SELECT count(*) AS n FROM meals').get()!.n,before);
    assert.equal(store.db.prepare('SELECT count(*) AS n FROM meal_history').get()!.n,5);
    assert.equal((await readonlyClient.callTool({name:'boji_get_context',arguments:{}})).isError,undefined);
-   assert.equal(store.db.prepare('SELECT count(*) AS n FROM auth_grants WHERE revoked_at IS NOT NULL').get()!.n,0);
+   assert.equal(store.db.prepare('SELECT count(*) AS n FROM auth_grants WHERE revoked_at IS NOT NULL').get()!.n,1);
   }finally{await readonlyClient.close();}
   const exportData=await (await call('/api/v1/export',undefined,{Cookie:cookie})).text();assert.ok(!exportData.includes(source.token));assert.ok(!exportData.includes(tokens.access_token));assert.ok(!exportData.includes(password));
   assert.equal((await call('/api/v1/meals',{}, {Cookie:cookie,Origin:'https://evil.example','X-CSRF-Token':csrf})).status,403);

@@ -36,7 +36,7 @@ test('constructor migrations are repeatable, namespaced and nest inside caller t
     const second = new HealthService(db, 'Asia/Shanghai'); new HealthService(db, 'Asia/Shanghai');
     assert.equal(second.listSources().items.length, 0);
     assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 71);
-    assert.equal(db.prepare('SELECT count(*) AS n FROM health_migrations').get()!.n, 2);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM health_migrations').get()!.n, 3);
     fails(() => new HealthService(db, 'not/a/timezone'), 'INVALID_TIMEZONE');
   } finally { db.close(); }
 });
@@ -426,6 +426,21 @@ test('daily summary uses indexed paths and excludes disabled/deleted/ignored rec
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all('2026-11-12', '2026-11-15', '2026-11-12', '2026-11-15');
     assert.ok(!plan.some(row => /SCAN h\b/.test(String(row.detail))), JSON.stringify(plan));
     assert.ok(plan.some(row => String(row.detail).includes('health_samples_day')));
-    assert.ok(plan.some(row => String(row.detail).includes('health_samples_source')));
+    assert.ok(plan.some(row => /health_samples_(?:metric_end|coverage|source)/.test(String(row.detail))), JSON.stringify(plan));
+    // Cached source coverage stays accurate after ignore/delete and large export omits raw samples when bounded.
+    db.prepare('UPDATE health_sources SET enabled=1').run();
+    const s = h.createSource({ name: 'cache-check', kind: 'generic' }).source;
+    h.ingestGeneric(s.id, { samples: [generic({ external_id: 'c1' }), generic({ external_id: 'c2', metric: 'weight', unit: 'kg', value: 70 })] });
+    let view = h.listSources().items.find(item => item.id === s.id)!;
+    assert.equal(view.sample_count, 2);
+    assert.deepEqual(view.observed_metrics, ['steps', 'weight']);
+    const sampleId = h.exportData().samples.find(row => row.source_id === s.id && row.metric === 'weight')!.id;
+    h.setSampleIgnored(s.id, sampleId, true);
+    view = h.listSources().items.find(item => item.id === s.id)!;
+    assert.equal(view.sample_count, 1);
+    assert.deepEqual(view.observed_metrics, ['steps']);
+    const bounded = h.exportData({ maxSamples: 0 });
+    assert.equal(bounded.samples_omitted, true);
+    assert.equal(bounded.samples.length, 0);
   } finally { db.close(); }
 });

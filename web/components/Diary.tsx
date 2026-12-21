@@ -47,15 +47,17 @@ export function WeekChart({ items, today, selected, onDate, large = false }: { i
   </section>;
 }
 
-export function HealthSummary({ health }: { health: Record<string, unknown> | null | undefined }) {
+export function HealthSummary({ health, timezone = 'Asia/Shanghai' }: { health: Record<string, unknown> | null | undefined; timezone?: string }) {
   const labels: Record<string, { label: string; unit: string }> = {
     steps: { label: '步数', unit: '步' }, step_count: { label: '步数', unit: '步' },
     active_energy: { label: '活动能量', unit: 'kcal' }, active_energy_kcal: { label: '活动能量', unit: 'kcal' },
     basal_energy: { label: '静息能量', unit: 'kcal' }, resting_energy_kcal: { label: '静息能量', unit: 'kcal' },
     weight: { label: '体重', unit: 'kg' }, weight_kg: { label: '体重', unit: 'kg' },
-    sleep: { label: '睡眠', unit: '分钟' }, sleep_minutes: { label: '睡眠', unit: '分钟' },
+    sleep: { label: '睡眠', unit: '小时' }, sleep_minutes: { label: '睡眠', unit: '分钟' },
+    workout: { label: '锻炼', unit: '分钟' },
     heart_rate: { label: '心率', unit: '次/分' }, water: { label: '饮水', unit: 'ml' }, water_ml: { label: '饮水', unit: 'ml' },
   };
+  const unitLabels: Record<string, string> = { count: '步', hr: '小时', h: '小时', min: '分钟' };
   const metrics = health && typeof health.metrics === 'object' && health.metrics !== null
     ? health.metrics as Record<string, unknown>
     : {};
@@ -66,9 +68,10 @@ export function HealthSummary({ health }: { health: Record<string, unknown> | nu
     if (!labels[key] || typeof value !== 'number') return [];
     const source = typeof metric.source_name === 'string' ? metric.source_name : '';
     const coverage = typeof metric.coverage_end === 'string' ? metric.coverage_end : '';
-    return [{ key, value, label: labels[key].label, unit: typeof metric.unit === 'string' ? metric.unit : labels[key].unit, source, coverage }];
+    const rawUnit = typeof metric.unit === 'string' ? metric.unit : labels[key].unit;
+    return [{ key, value, label: labels[key].label, unit: unitLabels[rawUnit] || rawUnit, source, coverage }];
   });
-  return <section className="health-summary"><div className="section-heading compact"><h2>身体的日常</h2><Icon name="leaf" size={19} /></div>{entries.length ? <dl>{entries.map(({ key, value, label, unit, source, coverage }) => <div key={key}><dt>{label}{source && <small className="metric-source">{source}</small>}</dt><dd>{formatNumber(value)} <small>{unit}</small>{coverage && <small className="metric-coverage">覆盖至 {coverage.slice(0, 16).replace('T', ' ')}</small>}</dd></div>)}</dl> : <div className="health-empty"><p>这一天还没有可展示的健康指标</p><span>在「数据源」接入设备记录后查看。</span></div>}<p className="field-hint">摄入与活动分别记录，不推算能量缺口。</p></section>;
+  return <section className="health-summary"><div className="section-heading compact"><h2>身体的日常</h2><Icon name="leaf" size={19} /></div>{entries.length ? <dl>{entries.map(({ key, value, label, unit, source, coverage }) => <div key={key}><dt>{label}{source && <small className="metric-source">{source}</small>}</dt><dd>{formatNumber(value)} <small>{unit}</small>{coverage && <small className="metric-coverage">覆盖至 {prettyInstant(coverage, timezone)}</small>}</dd></div>)}</dl> : <div className="health-empty"><p>这一天还没有可展示的健康指标</p><span>在「数据源」接入设备记录后查看。</span></div>}<p className="field-hint">摄入与活动分别记录，不推算能量缺口。</p></section>;
 }
 
 export function NoMeals({ deleted, onAdd }: { deleted: boolean; onAdd: () => void }) {

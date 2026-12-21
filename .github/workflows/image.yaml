@@ -1,27 +1,92 @@
-name: Build Boji image
+name: Build & Publish Boji Image
+
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+  packages: write
+
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build Linux amd64 image
-        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "boji:$GITHUB_SHA" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and smoke-verify Linux amd64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: boji:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Verify first startup with an empty volume
         run: |
           set -eu
-          docker run -d --name smoke --volume /data --read-only --tmpfs /tmp -e "BOJI_ADMIN_PASSWORD=$(openssl rand -hex 32)" -p 127.0.0.1:8787:8787 "boji:$GITHUB_SHA"
+          docker run -d --name smoke --volume /data --read-only --tmpfs /tmp \
+            -e "BOJI_ADMIN_PASSWORD=$(openssl rand -hex 32)" \
+            -p 127.0.0.1:8787:8787 boji:smoke
+          trap 'docker rm -f smoke >/dev/null 2>&1 || true' EXIT
           curl --retry 20 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8787/healthz
           curl -fsS http://127.0.0.1:8787/.well-known/oauth-authorization-server
-      - name: Export revision-tagged image
-        run: docker save "boji:$GITHUB_SHA" | gzip -1 > boji-linux-amd64.tar.gz
-      - uses: actions/upload-artifact@v4
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp -H 'Content-Type: application/json' -d '{}')
+          test "$status" = "401"
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
-          name: boji-linux-amd64
-          path: boji-linux-amd64.tar.gz
-          retention-days: 7
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/boji-mcp
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build and push multi-arch image to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

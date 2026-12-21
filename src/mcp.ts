@@ -9,7 +9,7 @@ import type { Store } from './store.js';
 import type { HealthService } from './health.js';
 type AuthenticatedTool = Tool & { securitySchemes: { type: 'oauth2'; scopes: string[] }[] };
 export function createMcp(store:Store,health:HealthService,scopes:string[],resourceMetadata:string) {
-  const server=new McpServer({name:'boji-health-mcp',version:'0.2.0'},{instructions:'Boji 是个人健康账本。先调用 boji_get_context 取得时区/日期。每次餐食记录前先用 boji_search_food_library 搜索个性化库，核对餐厅、规格、做法和参考份量，命中才复用；首次研究后用 boji_record_food_library_item 保存依据和来源。库条目和餐食是独立快照，使用时在food_library_ref写入id和version。食物照片由宿主模型理解；写入整份营养值与 consumed_fraction，服务只乘一次。未知值为null，notes记录假设。重试复用请求idempotency_key；修改前读取version。只有 persisted:true 是保存成功。'});
+  const server=new McpServer({name:'boji-health-mcp',version:'0.3.0'},{instructions:'Boji 是个人健康账本。先调用 boji_get_context 取得时区/日期。每次餐食记录前先用 boji_search_food_library 搜索个性化库，核对餐厅、规格、做法和参考份量，命中才复用；首次研究后用 boji_record_food_library_item 保存依据和来源。库条目和餐食是独立快照，使用时在food_library_ref写入id和version。食物照片由宿主模型理解；写入整份营养值与 consumed_fraction，服务只乘一次。未知值为null，notes记录假设。重试复用请求idempotency_key；修改前读取version。只有 persisted:true 是保存成功。'});
   const tools: AuthenticatedTool[] = [];
   function register(name:string,title:string,description:string,inputSchema:z.ZodRawShape,write:boolean,handler:(p:any)=>unknown,destructive=false){
     const scope=write?'health.write':'health.read';

@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { errorMessage } from '../api';
 
-export type IconName = 'bowl' | 'diary' | 'trend' | 'source' | 'trash' | 'plus' | 'chevron-left' | 'chevron-right' | 'close' | 'check' | 'logout' | 'download' | 'edit' | 'history' | 'restore' | 'sun' | 'moon' | 'leaf' | 'lock' | 'upload' | 'copy' | 'refresh';
+export type IconName = 'bowl' | 'diary' | 'trend' | 'source' | 'trash' | 'plus' | 'chevron-left' | 'chevron-right' | 'close' | 'check' | 'logout' | 'download' | 'edit' | 'history' | 'restore' | 'sun' | 'moon' | 'leaf' | 'lock' | 'upload' | 'copy' | 'refresh' | 'link';
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     bowl: <><path d="M3 11h18c-.7 6-4 9-9 9s-8.3-3-9-9Z" /><path d="M8 6c-2-2 2-2 0-4M13 7c-2-2 2-2 0-4M18 7l3-5M9 22h6" /></>,
@@ -27,6 +27,7 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     upload: <><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5" /></>,
     copy: <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></>,
     refresh: <><path d="M20 10a8 8 0 0 0-14-5L3 8m0-5v5h5M4 14a8 8 0 0 0 14 5l3-3m0 5v-5h-5" /></>,
+    link: <><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }

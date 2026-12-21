@@ -375,6 +375,53 @@ export function createAuth(app: Express, db: DatabaseSync, config: { publicUrl: 
     res.clearCookie(cookieName, { httpOnly: true, secure, sameSite: 'lax', path: '/' });
     res.json({ authenticated: false });
   });
+  app.get('/api/v1/oauth/clients', requireSession, (req, res) => {
+    const timestamp = now();
+    const rows = db.prepare(`
+      SELECT g.grant_id, g.client_id, g.scope, g.resource, g.expires_at,
+             COALESCE(c.client_name, sc.client_name, '未命名客户端') AS client_name,
+             CASE WHEN sc.client_id IS NOT NULL THEN 'client_secret_post' ELSE 'none' END AS auth_method,
+             COALESCE(c.created_at, sc.created_at) AS client_created_at,
+             (SELECT COUNT(*) FROM auth_refresh_tokens rt WHERE rt.grant_id = g.grant_id AND rt.used_at IS NULL AND rt.expires_at > ?) AS active_refresh_tokens,
+             (SELECT COUNT(*) FROM auth_access_tokens at WHERE at.grant_id = g.grant_id AND at.expires_at > ?) AS active_access_tokens
+      FROM auth_grants g
+      LEFT JOIN auth_clients c ON c.client_id = g.client_id
+      LEFT JOIN auth_secret_post_clients sc ON sc.client_id = g.client_id
+      WHERE g.revoked_at IS NULL AND g.expires_at > ?
+      ORDER BY g.rowid DESC
+    `).all(timestamp, timestamp, timestamp) as Array<{
+      grant_id: string; client_id: string; scope: string; resource: string; expires_at: number;
+      client_name: string; auth_method: 'none' | 'client_secret_post'; client_created_at: number | null;
+      active_refresh_tokens: number; active_access_tokens: number;
+    }>;
+    res.json({
+      public_url: requestIssuer(req),
+      mcp_url: requestResource(req),
+      grants: rows.map(row => ({
+        grant_id: row.grant_id,
+        client_name: row.client_name,
+        auth_method: row.auth_method,
+        scope: row.scope,
+        capabilities: capabilities(row.scope),
+        resource: row.resource,
+        permanent: row.expires_at >= NEVER,
+        expires_at: row.expires_at >= NEVER ? null : new Date(row.expires_at * 1000).toISOString(),
+        client_created_at: row.client_created_at ? new Date(row.client_created_at * 1000).toISOString() : null,
+        has_refresh_token: row.active_refresh_tokens > 0,
+        active_access_tokens: row.active_access_tokens,
+      })),
+    });
+  });
+  app.post('/api/v1/oauth/grants/:grantId/revoke', requireSession, requireCsrf, endpoint((req, res) => {
+    const grantId = field({ grantId: req.params.grantId }, 'grantId', true, 128)!;
+    const existing = db.prepare('SELECT grant_id, revoked_at FROM auth_grants WHERE grant_id = ?').get(grantId) as { grant_id: string; revoked_at: number | null } | undefined;
+    if (!existing) { fail(res, 'not_found', '授权连接不存在', 404); return; }
+    transaction(() => {
+      revoke(grantId);
+      db.prepare('DELETE FROM auth_access_tokens WHERE grant_id = ?').run(grantId);
+    });
+    res.json({ revoked: true, grant_id: grantId });
+  }));
 
   const metadata = (issuer: string) => ({
     issuer, authorization_endpoint: `${issuer}/oauth/authorize`, token_endpoint: `${issuer}/oauth/token`,

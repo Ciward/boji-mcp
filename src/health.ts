@@ -224,6 +224,7 @@ interface StoredSample {
 interface SourceRow {
   id: string; name: string; kind: SourceKind; enabled: number; token_hash: string | null;
   created_at: string; last_received_at: string | null; last_batch_status: string | null; priority_names_json: string;
+  coverage_start: string | null; coverage_end: string | null; sample_count: number | null; observed_metrics_json: string | null;
 }
 export interface HealthReceipt {
   status: 'persisted'; run_id: string; source_id: string; received_at: string; replayed: boolean;
@@ -299,13 +300,24 @@ export class HealthService {
         INSERT OR IGNORE INTO health_migrations (version, applied_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
       `);
       const sourceColumns = db.prepare('PRAGMA table_info(health_sources)').all();
-      if (!sourceColumns.some(column => column.name === 'priority_names_json')) {
+      const hasCol = (name: string) => sourceColumns.some(column => column.name === name);
+      if (!hasCol('priority_names_json')) {
         db.exec("ALTER TABLE health_sources ADD COLUMN priority_names_json TEXT NOT NULL DEFAULT '[]'");
       }
+      if (!hasCol('coverage_start')) db.exec('ALTER TABLE health_sources ADD COLUMN coverage_start TEXT');
+      if (!hasCol('coverage_end')) db.exec('ALTER TABLE health_sources ADD COLUMN coverage_end TEXT');
+      if (!hasCol('sample_count')) db.exec('ALTER TABLE health_sources ADD COLUMN sample_count INTEGER');
+      if (!hasCol('observed_metrics_json')) db.exec('ALTER TABLE health_sources ADD COLUMN observed_metrics_json TEXT');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS health_samples_external_lookup ON health_samples(source_id, external_id, changed_seq DESC);
+        CREATE INDEX IF NOT EXISTS health_samples_coverage ON health_samples(source_id, deleted, ignored, metric, start_at, end_at);
+        CREATE INDEX IF NOT EXISTS health_samples_metric_end ON health_samples(source_id, deleted, ignored, metric, end_at);
+      `);
       // Version 3 records the compatibility boundary. Legacy xml-id keys are intentionally
       // retained: old exports did not persist whether external_id came from uuid or sync ID.
       // Persist() resolves legacy rows by external_id and updates them under their old key.
       db.prepare("INSERT OR IGNORE INTO health_migrations (version,applied_at) VALUES (3,?)").run(new Date().toISOString());
+      db.prepare("INSERT OR IGNORE INTO health_migrations (version,applied_at) VALUES (4,?)").run(new Date().toISOString());
     });
   }
 
@@ -334,19 +346,45 @@ export class HealthService {
     if (kind && row.kind !== kind) throw new HealthError(400, 'SOURCE_KIND_MISMATCH', '接收格式与健康数据源类型不匹配。');
     return row;
   }
-  private sourceView(row: SourceRow) {
+  private refreshSourceStats(id: string): { coverage_start: string | null; coverage_end: string | null; sample_count: number; observed_metrics: string[] } {
     const coverage = this.db.prepare(`SELECT MIN(start_at) AS coverage_start, MAX(end_at) AS coverage_end,
-      COUNT(*) AS sample_count FROM health_samples WHERE source_id=? AND deleted=0 AND ignored=0`).get(row.id)!;
-    const observed = this.db.prepare('SELECT DISTINCT metric FROM health_samples WHERE source_id=? AND deleted=0 AND ignored=0 ORDER BY metric').all(row.id).map(r => r.metric);
+      COUNT(*) AS sample_count FROM health_samples WHERE source_id=? AND deleted=0 AND ignored=0`).get(id)!;
+    const observed = this.db.prepare('SELECT DISTINCT metric FROM health_samples WHERE source_id=? AND deleted=0 AND ignored=0 ORDER BY metric').all(id).map(r => String(r.metric));
+    const stats = {
+      coverage_start: (coverage.coverage_start as string | null) ?? null,
+      coverage_end: (coverage.coverage_end as string | null) ?? null,
+      sample_count: Number(coverage.sample_count),
+      observed_metrics: observed,
+    };
+    try {
+      this.db.prepare('UPDATE health_sources SET coverage_start=?, coverage_end=?, sample_count=?, observed_metrics_json=? WHERE id=?')
+        .run(stats.coverage_start, stats.coverage_end, stats.sample_count, JSON.stringify(stats.observed_metrics), id);
+    } catch { /* Read-only database handle: return computed stats without persisting cache. */ }
+    return stats;
+  }
+  private sourceView(row: SourceRow) {
+    let coverageStart = row.coverage_start;
+    let coverageEnd = row.coverage_end;
+    let sampleCount = row.sample_count;
+    let observed: string[];
+    if (sampleCount !== null && row.observed_metrics_json !== null) {
+      observed = JSON.parse(row.observed_metrics_json) as string[];
+    } else {
+      const stats = this.refreshSourceStats(row.id);
+      coverageStart = stats.coverage_start;
+      coverageEnd = stats.coverage_end;
+      sampleCount = stats.sample_count;
+      observed = stats.observed_metrics;
+    }
     return {
       id: row.id, name: row.name, kind: row.kind, enabled: Boolean(row.enabled), revoked: row.token_hash === null,
       created_at: row.created_at, last_received_at: row.last_received_at, last_batch_status: row.last_batch_status,
-      coverage_start: coverage.coverage_start as string | null, coverage_end: coverage.coverage_end as string | null,
-      coverage_complete: false as const, sample_count: Number(coverage.sample_count),
+      coverage_start: coverageStart, coverage_end: coverageEnd,
+      coverage_complete: false as const, sample_count: Number(sampleCount),
       metrics: row.kind === 'health_auto_export' ? metrics.filter(m => m !== 'workout') : [...metrics],
       observed_metrics: observed, modes: [row.kind === 'apple_xml' ? 'file_import' : 'push'],
       supports_deletions: row.kind === 'generic', supports_history: true, supports_incremental: row.kind === 'generic',
-      coverage_status: coverage.coverage_end === null ? 'no_data' : 'observed_only',
+      coverage_status: coverageEnd === null ? 'no_data' : 'observed_only',
       source_priority: JSON.parse(row.priority_names_json) as string[],
     };
   }
@@ -354,7 +392,7 @@ export class HealthService {
     const value = parse(z.object({ name: text, kind: z.enum(kinds) }).strict(), input);
     const id = randomUUID(); const token = randomBytes(32).toString('hex');
     this.atomic(() => {
-      this.db.prepare('INSERT INTO health_sources (id,name,kind,token_hash,created_at) VALUES (?,?,?,?,?)')
+      this.db.prepare("INSERT INTO health_sources (id,name,kind,token_hash,created_at,sample_count,observed_metrics_json) VALUES (?,?,?,?,?,0,'[]')")
         .run(id, value.name, value.kind, hash(`${id}:${token}`), new Date().toISOString());
       this.bump();
     });
@@ -393,7 +431,9 @@ export class HealthService {
       const row = this.db.prepare('SELECT ignored FROM health_samples WHERE source_id=? AND id=?').get(id, sampleId);
       if (!row) throw new HealthError(404, 'SAMPLE_NOT_FOUND', '健康样本不存在。');
       if (Boolean(row.ignored) !== ignored) {
-        this.db.prepare('UPDATE health_samples SET ignored=? WHERE source_id=? AND id=?').run(Number(ignored), id, sampleId); this.bump();
+        this.db.prepare('UPDATE health_samples SET ignored=? WHERE source_id=? AND id=?').run(Number(ignored), id, sampleId);
+        this.refreshSourceStats(id);
+        this.bump();
       }
     });
     return { id: sampleId, ignored, data_revision: this.version() };
@@ -529,6 +569,12 @@ export class HealthService {
         supported: batch.samples.length, unsupported_metrics: batch.unsupported_metrics, coverage_start: null, coverage_end: null,
         coverage_complete: false, data_revision: this.version() };
       const touched = new Map<string, string>();
+      const sourceBefore = this.source(id);
+      let needsStatsRefresh = sourceBefore.sample_count === null || sourceBefore.observed_metrics_json === null;
+      let covStart = sourceBefore.coverage_start;
+      let covEnd = sourceBefore.coverage_end;
+      let activeDelta = 0;
+      const observedSet = new Set<string>(sourceBefore.observed_metrics_json ? JSON.parse(sourceBefore.observed_metrics_json) as string[] : []);
       for (const sample of batch.samples) {
         const { revision: suppliedRevision, key, ...body } = sample;
         const contentHash = hash(canonical(body));
@@ -557,7 +603,18 @@ export class HealthService {
           .run(old?.id ?? randomUUID(), id, storageKey, sample.external_id, sample.metric, sample.record_kind, sample.start_at, sample.end_at,
             sample.source_name, sample.device, sample.value, sample.unit, sample.original_value, sample.original_unit,
             canonical(sample.details), contentHash, version, receivedAt, seq);
-        if (old) receipt.updated++; else receipt.inserted++;
+        if (old) {
+          receipt.updated++;
+          if (old.deleted === 1 || old.metric !== sample.metric || old.start_at !== sample.start_at || old.end_at !== sample.end_at) {
+            needsStatsRefresh = true;
+          }
+        } else {
+          receipt.inserted++;
+          activeDelta++;
+          if (covStart === null || sample.start_at < covStart) covStart = sample.start_at;
+          if (covEnd === null || sample.end_at > covEnd) covEnd = sample.end_at;
+          observedSet.add(sample.metric);
+        }
       }
       for (const deletion of batch.deletions) {
         const old = this.db.prepare('SELECT revision,deleted FROM health_samples WHERE source_id=? AND sample_key=?').get(id, `external:${deletion.external_id}`);
@@ -569,9 +626,17 @@ export class HealthService {
         this.db.prepare('UPDATE health_samples SET deleted=1,revision=?,received_at=?,changed_seq=? WHERE source_id=? AND sample_key=?')
           .run(deletion.revision, receivedAt, seq, id, `external:${deletion.external_id}`);
         receipt.deleted++;
+        needsStatsRefresh = true;
       }
       this.db.prepare('UPDATE health_sources SET last_received_at=?,last_batch_status=? WHERE id=?')
         .run(receivedAt, receipt.supported ? 'received' : 'no_supported_samples', id);
+      if (needsStatsRefresh) {
+        this.refreshSourceStats(id);
+      } else if (activeDelta > 0) {
+        const nextCount = (sourceBefore.sample_count ?? 0) + activeDelta;
+        this.db.prepare('UPDATE health_sources SET coverage_start=?, coverage_end=?, sample_count=?, observed_metrics_json=? WHERE id=?')
+          .run(covStart, covEnd, nextCount, JSON.stringify([...observedSet].sort()), id);
+      }
       const coverage = this.sourceView(this.source(id));
       receipt.coverage_start = coverage.coverage_start; receipt.coverage_end = coverage.coverage_end; receipt.data_revision = this.version();
       this.db.prepare('INSERT INTO health_runs (id,source_id,payload_hash,request_id,receipt_json) VALUES (?,?,?,?,?)')
@@ -649,11 +714,29 @@ export class HealthService {
     return { date, timezone: this.timezone, data_revision: this.version(), selection_policy: 'latest_connection_coverage_then_change_sequence; source_priority_then_watch_then_iphone; nonoverlapping_whole_samples', metrics: result };
   }
 
-  exportData() {
-    return { schema_version: 1, timezone: this.timezone, data_revision: this.version(), sources: this.listSources().items,
-      samples: (this.db.prepare('SELECT * FROM health_samples ORDER BY source_id,start_at,sample_key').all() as unknown as StoredSample[])
-        .map(({ content_hash: _hash, details_json, ...row }) => ({ ...row, ignored: Boolean(row.ignored), deleted: Boolean(row.deleted), details: JSON.parse(details_json) })),
+  exportData(options: { includeSamples?: boolean; maxSamples?: number } = {}) {
+    const sources = this.listSources().items;
+    const totalSamples = sources.reduce((sum, item) => sum + item.sample_count, 0);
+    const shouldInclude = options.includeSamples ?? (options.maxSamples === undefined || totalSamples <= options.maxSamples);
+    return {
+      schema_version: 1,
+      timezone: this.timezone,
+      data_revision: this.version(),
+      sources,
+      ...(shouldInclude
+        ? {
+            samples: (this.db.prepare('SELECT * FROM health_samples ORDER BY source_id,start_at,sample_key').all() as unknown as StoredSample[])
+              .map(({ content_hash: _hash, details_json, ...row }) => ({ ...row, ignored: Boolean(row.ignored), deleted: Boolean(row.deleted), details: JSON.parse(details_json) })),
+            samples_omitted: false,
+          }
+        : {
+            samples: [],
+            samples_omitted: true,
+            omitted_sample_count: totalSamples,
+            omitted_reason: 'Large health sample archive omitted from JSON export to prevent memory exhaustion; use `npm run backup` for a complete SQLite backup.',
+          }),
       tombstones: this.db.prepare('SELECT source_id,external_id,revision,received_at FROM health_tombstones ORDER BY source_id,external_id').all(),
-      runs: this.db.prepare('SELECT receipt_json FROM health_runs ORDER BY rowid').all().map(row => JSON.parse(row.receipt_json as string) as HealthReceipt) };
+      runs: this.db.prepare('SELECT receipt_json FROM health_runs ORDER BY rowid').all().map(row => JSON.parse(row.receipt_json as string) as HealthReceipt),
+    };
   }
 }

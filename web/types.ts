@@ -111,3 +111,21 @@ export interface Food extends FoodInput {
 export interface FoodList { items: Food[]; total: number; has_more: boolean; next_offset: number | null; data_revision: number | string }
 export interface PersistedFood { persisted: true; item: Food; data_revision: number | string }
 export interface FoodRevision { version: number; operation: string; actor: string; created_at: string; snapshot: Food }
+export interface OAuthGrant {
+  grant_id: string;
+  client_name: string;
+  auth_method: 'none' | 'client_secret_post';
+  scope: string;
+  capabilities: string[];
+  resource: string;
+  permanent: boolean;
+  expires_at: string | null;
+  client_created_at: string | null;
+  has_refresh_token: boolean;
+  active_access_tokens: number;
+}
+export interface OAuthClientsResponse {
+  public_url: string;
+  mcp_url: string;
+  grants: OAuthGrant[];
+}

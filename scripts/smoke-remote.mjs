@@ -135,8 +135,8 @@ try {
   check(issued.ok);
   checkTokens(token, requestedScope);
 
-  stage = 'refresh_rotation';
-  // Rotate explicitly without expiring tokens or altering the production database.
+  stage = 'refresh_stable';
+  // Renew explicitly without expiring tokens or altering the production database.
   const refreshed = await get('/oauth/token', formPost({
     client_id: clientId, grant_type: 'refresh_token', refresh_token: token.refresh_token,
     resource, scope: requestedScope,
@@ -144,8 +144,7 @@ try {
   const renewed = rememberTokens(await refreshed.json());
   check(refreshed.ok);
   checkTokens(renewed, requestedScope);
-  check(renewed.refresh_token !== token.refresh_token && renewed.access_token !== token.access_token);
-  // Do not replay the consumed refresh token: reuse correctly revokes this entire grant.
+  check(renewed.refresh_token === token.refresh_token && renewed.access_token !== token.access_token);
 
   stage = 'mcp_connect';
   client = new Client({ name: 'Boji release verification', version: '1.0.0' });
@@ -190,7 +189,7 @@ try {
   check(!foods.isError && Array.isArray(foods.structuredContent?.items));
   result = {
     food_library_search: true, health: true, anonymous_api: deniedWeb.status, anonymous_mcp: denied.status,
-    oauth_code_exchange: true, refresh_rotation: true, authorization_scopes_verified: true,
+    oauth_code_exchange: true, stable_refresh: true, authorization_scopes_verified: true,
     wire_security_schemes: true, mcp_tools: tools.tools.length, context: true,
     total_meals: meals.structuredContent.total, read_only: true,
   };

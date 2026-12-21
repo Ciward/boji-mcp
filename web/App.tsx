@@ -6,14 +6,16 @@ import MealEditor from './components/MealEditor';
 import History from './components/History';
 import Sources from './components/Sources';
 import FoodLibrary from './components/FoodLibrary';
+import Connections from './components/Connections';
 import { HealthSummary, MealCard, NoMeals, Overview, WeekChart } from './components/Diary';
 import { Brand, ErrorNotice, Icon, Loading, Modal, useRemote } from './components/ui';
 import type { IconName } from './components/ui';
 
-type Page = 'diary' | 'trends' | 'sources' | 'recycle' | 'foods';
+type Page = 'diary' | 'trends' | 'foods' | 'connections' | 'sources' | 'recycle';
 const pages: { id: Page; title: string; icon: IconName }[] = [
   { id: 'diary', title: '饮食日记', icon: 'diary' }, { id: 'trends', title: '七日趋势', icon: 'trend' },
   { id: 'foods', title: '食物库', icon: 'leaf' },
+  { id: 'connections', title: 'AI 连接', icon: 'link' },
   { id: 'sources', title: '数据源', icon: 'source' }, { id: 'recycle', title: '回收站', icon: 'trash' },
 ];
 
@@ -170,11 +172,11 @@ export default function App() {
     if (exportBusy) return;
     setExportBusy(true); setMutationError(null);
     try {
-      const result = await api<unknown>('/export');
+      const result = await api<{ health?: { samples_omitted?: boolean } }>('/export');
       const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a'); link.href = url; link.download = `boji-export-${context?.today || 'data'}.json`;
       document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setToast({ text: '已生成 JSON 导出文件。' });
+      setToast({ text: result?.health?.samples_omitted ? '已导出饮食、食物库与健康摘要（大体积原始健康样本请使用 SQLite 备份）。' : '已生成 JSON 导出文件。' });
     } catch (error) { setMutationError(errorMessage(error)); }
     finally { setExportBusy(false); }
   }
@@ -186,7 +188,7 @@ export default function App() {
     <div className="app-shell" hidden={!session}>
       <aside className="sidebar"><Brand /><p className="brand-caption">把日常，轻轻记下。</p><nav aria-label="主导航">{pages.map(({ id, title, icon }) => <button className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} key={id} onClick={() => navigate(id)}><Icon name={icon} /><span>{title}</span></button>)}</nav><div className="sidebar-bottom"><span className="profile-avatar">{context?.profile.display_name?.slice(0, 1) || '我'}</span><div><strong>{context?.profile.display_name || '我的健康日记'}</strong><small>{timezone}</small></div><button className="icon-button" aria-label="退出登录" onClick={() => setLogoutOpen(true)}><Icon name="logout" size={18} /></button></div></aside>
       <main className="main-content"><header className="mobile-header"><Brand /><button className="icon-button" aria-label="退出登录" onClick={() => setLogoutOpen(true)}><Icon name="logout" /></button></header>
-        <div className="page-heading"><div><p className="greeting">{page === 'diary' ? (date === context?.today ? '今天，也照顾好自己' : '回看日常里的这一页') : page === 'trends' ? '看见每天的小变化' : page === 'foods' ? '留住常吃的味道与份量' : page === 'sources' ? '让每份数据都有来处' : '需要时，再找回来'}</p><h1>{pages.find((entry) => entry.id === page)?.title}</h1></div><div className="heading-actions"><button className="icon-button" aria-label="刷新所有数据" onClick={changed}><Icon name="refresh" /></button><button className="button secondary export-button" disabled={exportBusy || !context} onClick={exportData}><Icon name="download" size={17} /><span>{exportBusy ? '正在导出…' : '导出数据'}</span></button></div></div>
+        <div className="page-heading"><div><p className="greeting">{page === 'diary' ? (date === context?.today ? '今天，也照顾好自己' : '回看日常里的这一页') : page === 'trends' ? '看见每天的小变化' : page === 'foods' ? '留住常吃的味道与份量' : page === 'connections' ? '把常用的 AI 助手接进账本' : page === 'sources' ? '让每份数据都有来处' : '需要时，再找回来'}</p><h1>{pages.find((entry) => entry.id === page)?.title}</h1></div><div className="heading-actions"><button className="icon-button" aria-label="刷新所有数据" onClick={changed}><Icon name="refresh" /></button><button className="button secondary export-button" disabled={exportBusy || !context} onClick={exportData}><Icon name="download" size={17} /><span>{exportBusy ? '正在导出…' : '导出数据'}</span></button></div></div>
         <FoodLibrary key={foodReset} api={api} timezone={timezone} authenticated={authenticated} visible={page === 'foods'} revision={revision} />
         {contextError && <ErrorNotice message={contextError} onRetry={changed} />}
         {!context && !contextError && <Loading text="正在读取个人时区与日期…" />}
@@ -197,8 +199,9 @@ export default function App() {
           {page === 'diary' && <div className="diary-layout"><div className="diary-column">{summary.loading && <Loading text="正在读取营养概览…" />}{summary.error && <ErrorNotice message={summary.error} onRetry={summary.retry} />}{summary.data && <Overview summary={summary.data} />}
             <section className="meals-section"><div className="section-heading"><div><h2>这一页的餐食</h2><p>每一顿，都是生活的一部分。</p></div><button className="button primary" onClick={() => beginMeal()}><Icon name="plus" size={18} />记一餐</button></div>{meals.loading && <Loading />}{meals.error && <ErrorNotice message={meals.error} onRetry={meals.retry} />}{meals.data && !meals.data.items.length && <NoMeals deleted={false} onAdd={() => beginMeal()} />}
               {meals.data?.items.map((meal) => <MealCard key={meal.id} meal={meal} timezone={timezone} deleted={false} onEdit={() => beginMeal(meal)} onHistory={() => setHistoryMeal(meal)} onDelete={() => { setMutationError(null); setDeleteMeal(meal); }} onRestore={() => changeMealState(meal, true)} pending={actionBusy === meal.id} />)}
-            </section></div><aside className="diary-aside">{trends.loading && <Loading text="正在读取趋势…" />}{trends.error && <ErrorNotice message={trends.error} onRetry={trends.retry} />}{trends.data && <WeekChart items={trends.data.items} today={context.today} selected={date} onDate={setDate} />}<HealthSummary health={summary.data?.health} /><div className="quiet-note"><span className="little-bowl"><Icon name="bowl" size={24} /></span><p>不必每一项都很精确。<br />留住记录，也给修正留一点空间。</p></div></aside></div>}
+            </section></div><aside className="diary-aside">{trends.loading && <Loading text="正在读取趋势…" />}{trends.error && <ErrorNotice message={trends.error} onRetry={trends.retry} />}{trends.data && <WeekChart items={trends.data.items} today={context.today} selected={date} onDate={setDate} />}<HealthSummary health={summary.data?.health} timezone={timezone} /><div className="quiet-note"><span className="little-bowl"><Icon name="bowl" size={24} /></span><p>不必每一项都很精确。<br />留住记录，也给修正留一点空间。</p></div></aside></div>}
           {page === 'trends' && <div className="trends-page">{trends.loading && <Loading />}{trends.error && <ErrorNotice message={trends.error} onRetry={trends.retry} />}{trends.data && <WeekChart items={trends.data.items} today={context.today} selected={date} onDate={(value) => { setDate(value); setPage('diary'); }} large />}<p className="muted trend-explanation">图表展示近七天的已记录摄入。点击某一天可回到日记；缺失记录与真实的零值分别显示。</p></div>}
+          {page === 'connections' && <Connections api={api} timezone={timezone} enabled={authenticated} revision={revision} />}
           {sourcesVisited && <div hidden={page !== 'sources'}><Sources api={api} timezone={timezone} enabled={authenticated} revision={revision} onChanged={changed} /></div>}
           {page === 'recycle' && <section className="recycle-page"><div className="recycle-intro"><Icon name="restore" size={24} /><p>移除的餐食不计入营养合计。恢复后会重新计入原用餐日期，并保留版本历史。</p></div>{meals.loading && <Loading />}{meals.error && <ErrorNotice message={meals.error} onRetry={meals.retry} />}{meals.data && !meals.data.items.length && <NoMeals deleted onAdd={() => beginMeal()} />}{meals.data?.items.map((meal) => <MealCard key={meal.id} meal={meal} timezone={timezone} deleted onEdit={() => beginMeal(meal)} onHistory={() => setHistoryMeal(meal)} onDelete={() => setDeleteMeal(meal)} onRestore={() => changeMealState(meal, true)} pending={actionBusy === meal.id} />)}</section>}
           <footer className="page-footer"><span>Boji · 你的个人健康账本</span><span>未知保留为空，记录随时修正。</span></footer>

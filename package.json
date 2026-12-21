@@ -1,7 +1,7 @@
 {
   "name": "boji-health-mcp",
-  "version": "0.2.0",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "version": "0.3.0",
+  "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
   "engines": {
@@ -17,6 +17,7 @@
     "setup": "tsx scripts/setup.ts",
     "backup": "node dist/operator/scripts/backup.js",
     "seed:demo": "node dist/operator/scripts/seed-demo.js",
+    "demo": "tsx scripts/seed-demo.ts --confirm-demo",
     "import:health": "node dist/operator/scripts/import-health.js",
     "build:operator": "tsc -p tsconfig.operator.json"
   },

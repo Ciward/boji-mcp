@@ -5,8 +5,8 @@ import type { Api, Source } from '../types';
 import { EmptyState, ErrorNotice, Icon, Loading, Modal, useRemote } from './ui';
 
 export const sourceKinds = { apple_xml: 'Apple 健康 XML', health_auto_export: 'Health Auto Export', generic: '通用健康来源' } as const;
-const metricNames: Record<string, string> = { steps: '步数', step_count: '步数', heart_rate: '心率', weight: '体重', weight_kg: '体重', body_mass: '体重', sleep: '睡眠', active_energy: '活动能量', active_energy_kcal: '活动能量', resting_energy: '静息能量', resting_energy_kcal: '静息能量', exercise: '运动', water: '饮水' };
-const countNames: Record<string, string> = { imported: '已导入', inserted: '新增', updated: '已更新', skipped: '跳过', duplicates: '重复', duplicate: '重复', rejected: '未接收', errors: '错误', total: '总计', parsed: '已解析', unsupported: '不支持的记录' };
+const metricNames: Record<string, string> = { steps: '步数', step_count: '步数', heart_rate: '心率', weight: '体重', weight_kg: '体重', body_mass: '体重', sleep: '睡眠', active_energy: '活动能量', active_energy_kcal: '活动能量', basal_energy: '静息能量', resting_energy: '静息能量', resting_energy_kcal: '静息能量', workout: '锻炼', exercise: '运动', water: '饮水' };
+const countNames: Record<string, string> = { imported: '已导入', inserted: '新增', updated: '已更新', unchanged: '未变化', deleted: '已删除', skipped: '跳过', duplicates: '重复', duplicate: '重复', rejected: '未接收', supported: '已识别', unsupported_metrics: '忽略指标', data_revision: '数据版本', errors: '错误', total: '总计', parsed: '已解析', unsupported: '不支持的记录' };
 
 export default function Sources({ api, timezone, enabled, revision, onChanged }: { api: Api; timezone: string; enabled: boolean; revision: number; onChanged: () => void }) {
   const load = useCallback((signal: AbortSignal) => { void revision; return api<{ items: Source[] }>('/sources', { signal }); }, [api, revision]);
@@ -45,7 +45,7 @@ export default function Sources({ api, timezone, enabled, revision, onChanged }:
     setActionBusy(true); setError(null);
     try {
       if (sourceAction.action === 'revoke') await api(`/sources/${encodeURIComponent(sourceAction.source.id)}/revoke`, { method: 'POST' });
-      else await api(`/sources/${encodeURIComponent(sourceAction.source.id)}`, { method: 'PUT', body: JSON.stringify({ enabled: sourceAction.action === 'enable' }) });
+      else await api(`/sources/${encodeURIComponent(sourceAction.source.id)}/enabled`, { method: 'PUT', body: JSON.stringify({ enabled: sourceAction.action === 'enable' }) });
       setSourceAction(null); onChanged();
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setActionBusy(false); }
@@ -81,7 +81,7 @@ export default function Sources({ api, timezone, enabled, revision, onChanged }:
         {metrics.length > 0 ? <div className="metric-tags">{metrics.map((metric) => <span key={metric}>{metricNames[metric] || metric}</span>)}</div> : <p className="muted small">尚未提供指标范围</p>}
         {source.stale === true && <p className="warning-text">来源提示数据已过期，请检查设备上传状态。</p>}
         {typeof source.last_error === 'string' && source.last_error && <ErrorNotice message={source.last_error} />}
-        <div className="ingest-url"><div><span className="field-label">Bridge ingest URL</span><code>{ingestUrl}</code></div><button type="button" className="icon-button" aria-label="复制 bridge ingest URL" onClick={async () => { try { await navigator.clipboard.writeText(ingestUrl); setCopyStatus('上传地址已复制'); } catch { setCopyStatus('无法自动复制上传地址，请手动选择。'); } }}><Icon name="copy" size={17} /></button></div>
+        {source.kind !== 'apple_xml' && <div className="ingest-url"><div><span className="field-label">Bridge ingest URL</span><code>{ingestUrl}</code></div><button type="button" className="icon-button" aria-label="复制 bridge ingest URL" onClick={async () => { try { await navigator.clipboard.writeText(ingestUrl); setCopyStatus('上传地址已复制'); } catch { setCopyStatus('无法自动复制上传地址，请手动选择。'); } }}><Icon name="copy" size={17} /></button></div>}
         {source.kind === 'apple_xml' && <div className="xml-import"><label htmlFor={`xml-${source.id}`}><Icon name="upload" size={18} />导入 Apple 健康 XML</label><p className="field-hint">从健康 App 导出并解压，选择 export.xml。文件将直接发送至你的 Boji 服务。</p>
           <input id={`xml-${source.id}`} type="file" accept=".xml,application/xml,text/xml" disabled={!source.enabled || importing !== null} onChange={(event) => setFiles((previous) => ({ ...previous, [source.id]: event.target.files?.[0] }))} />
           {files[source.id] && <p className="small selected-file">待导入：{files[source.id]?.name}</p>}

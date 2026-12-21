@@ -1,38 +1,133 @@
-# Boji · 个人饮食与健康账本
+<div align="center">
 
-把午餐照片发给你常用的 AI，告诉它「米饭只吃了一半」，再打开 Boji 的网页，就能看到这顿饭记了哪些食物、按多少份量计算。第二天吃同一款便当时，助手可以查到你上次核实的规格和营养标签。
+# 🥣 Boji · 把你的 AI 变成私人饮食与健康账本
 
-Boji 是单人自托管服务。你可以只用网页记餐，也可以把支持远程 MCP 和 OAuth 的 AI 客户端接进来。客户端负责看图、读标签和估算，Boji 负责保存记录、修订历史和按日汇总。当前仓库包版本为 `0.2.0`。[项目详解](docs/项目详解.md)
+**别再单独下载热量 App 了。把餐食照片发给每天已经在用的 ChatGPT / Gemini / Claude / Cursor，Boji 替你记进自己的可修正健康账本。**
 
-首版源码采用 PolyForm Noncommercial 1.0.0。欢迎个人非商业自托管、修改和分享；第三方收费托管或集成到商业产品须另获授权。完整许可范围见 [LICENSE](LICENSE)。
+[![Release](https://img.shields.io/github/v/release/Ciward/boji-mcp?style=flat-square&color=426EAE)](https://github.com/Ciward/boji-mcp/releases)
+[![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20OAuth%202.1-805975?style=flat-square)](docs/implementation/授权契约.md)
+[![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square)](https://github.com/Ciward/boji-mcp/pkgs/container/boji-mcp)
+[![Storage](https://img.shields.io/badge/Storage-Single%20SQLite-2E7D32?style=flat-square)](docs/implementation/API契约.md)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-555555?style=flat-square)](LICENSE)
 
-## 一句话让 Agent 部署
+[English](README.en.md) · [60 秒上手](#-最快上手路径) · [客户端接入](#-支持的-ai-客户端与提示词) · [界面预览](#-界面预览) · [项目详解](docs/项目详解.md)
 
-你需要一台可以长期运行服务的托管服务器、供 Agent 使用的部署权限，以及一个 AI 客户端能访问的 HTTPS 地址。可以用自己的域名，也可以用托管平台提供的固定地址。准备好后，把下面这句话交给有终端能力的部署 Agent，替换两个尖括号中的内容即可。
+</div>
 
-> 请按 https://github.com/Ciward/boji-mcp 的 README，用 Docker Compose 把 Boji 部署到我的服务器 `<SSH 别名或部署目标>`，使用 `<公开 HTTPS 地址>`，验证服务和 OAuth 发现后，给我网页地址、管理密码的安全获取方式、MCP 地址，以及连接 AI 客户端并验证第一条工具调用的步骤。
+---
 
-**给部署 Agent 的执行说明**
+> **真实场景：一顿饭是怎么进入 Boji 的？**
+> 1. 中午点了一份便当，直接把照片发给 ChatGPT / Gemini / Claude。
+> 2. AI 自动查你的 **个性化食物库**（命中上次核实过的品牌或餐厅基线），记录整份营养并写明估算依据。
+> 3. 吃完补一句 **「米饭只吃了一半」** —— AI 读取原餐并修订食用比例，服务端只乘一次，不重复建餐，保留完整版本历史。
+> 4. 打开 Boji 网页，餐食合计、7 日趋势与 Apple Health 步数/睡眠/体重/锻炼同屏可查、随时手改，换任何 AI 助手都不丢账本。
 
-1. 确认目标主机、持久磁盘、可用端口和 HTTPS 入口。复用已授权的服务器连接与反向代理。如果已有 Boji 实例，先核对数据目录和已有配置，并备份后再升级。
-2. 服务器默认使用 Docker Compose 和仓库根目录的 `compose.yaml` 部署。在服务器专用目录克隆源码，设置权限为 `0600` 的 `.env`，写入 `BOJI_PUBLIC_URL`（完整 HTTPS origin）、`BOJI_TIMEZONE`（用户时区）和 `BOJI_ADMIN_PASSWORD`（首次安装可用 `openssl rand -hex 32` 生成并直接写入文件）。创建持久化 `data/` 目录，确保容器 UID 1000 可写，执行 `docker compose up -d --build`。已有实例沿用原密码和数据。
-3. 将公开地址下的所有路径转发至 Boji；同机反向代理可回源 `127.0.0.1:8787`，保留原始 Host。确认公网 `/healthz` 返回 `ok: true`，`/.well-known/oauth-authorization-server` 的 `issuer` 等于公开 origin，`/.well-known/oauth-protected-resource/mcp` 的 `resource` 指向公开 `/mcp`，未携带凭据的 `POST /mcp` 返回 `401`。
-4. 交付实际网页地址、完整 `https://…/mcp` 地址、服务器上 `.env` 的位置和下面的客户端接入步骤。由账本主人在 Boji 授权页输入管理密码，聊天中只提供获取方式。若宿主登录需要本人操作，注明已通过的服务端检查，以及授权后要运行的 `boji_get_context` 验证指令。
+<div align="center">
+  <img src="docs/assets/desktop-diary.png" alt="Boji 桌面端饮食日记与 Apple Health 同屏视图" width="76%" />
+  <img src="docs/assets/mobile-diary.png" alt="Boji 移动端饮食日记" width="21%" />
+</div>
 
-## 从公开仓库运行自己的实例
+---
 
-生产服务器只需本仓库、实例配置和持久数据。建议把代码、账本和凭据放进三个独立目录。示例以 Linux 和 Docker Compose v2 为例。
+## ✨ 为什么是 Boji，而不是传统热量 App？
+
+| 痛点 | 传统拍照算热量 App | **Boji MCP + Web 账本** |
+| --- | --- | --- |
+| **识别准确度与成本** | 内置模型参差不齐，还需另付高额订阅费 | **复用你已有的顶级多模态 AI**（GPT / Gemini / Claude），看图、读配料表、查连锁菜单全由最前沿模型完成 |
+| **吃剩 / 加菜 / 改份量** | 容易记成两顿，或手动重新换算热量 | 原生支持 **整份营养 + 实际食用比例** 与 **乐观锁版本修订**，吃完说一句“剩一半”直接更新原餐 |
+| **常吃食物越用越准** | 每次重新猜，或公用库杂乱难找 | 内置 **个性化食物库**（含品牌/餐厅、规格、核实来源 URL），下次吃同款直接复用基线，且不篡改旧餐快照 |
+| **反伪精确与透明性** | 看不清的微量营养也硬凑精确小数 | **未知保留 `null`，绝不用 `0` 冒充缺测**；每项食物明确保存证据类型、可信度与份量假设 |
+| **数据主权与多端协同** | 数据锁死在单一 App | **单文件 SQLite 自托管**（常驻仅占 ~65 MiB 内存），多个 AI 助手可同时连同一本账，随时导出与在线备份 |
+
+> 📊 **作者连续 60+ 天真实自用数据**：持续记录活跃率 > 92%，日均 2.6 顿，**100% 写入通过 AI 对话（MCP）完成**；沉淀 50+ 条个人核验食物库后，**约 1/3 的食物直接命中复用**，**超过 20% 的食物用到了“实际食用比例”修正**；ChatGPT、Gemini、Cursor 长期并发在线零掉线。
+
+---
+
+## 🚀 最快上手路径
+
+按你的需要任选一条路径，**最快 60 秒跑起来**：
+
+### 路径 1：本机 60 秒尝鲜（无需服务器、无需域名）
+
+适合立刻预览完整界面，或者直接在 **Cursor / Claude Code / OpenClaw** 等本地客户端体验 MCP（Boji 原生允许本机回环 HTTP OAuth）。
+
+#### 方式 A：Docker 一条命令（最快，支持 amd64 & Apple Silicon arm64）
 
 ```sh
-git clone https://github.com/Ciward/boji-mcp.git /opt/boji
-cd /opt/boji
-sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/boji
-sudo install -d -m 0700 /etc/boji
+docker run -d --name boji \
+  -p 127.0.0.1:8787:8787 \
+  -e BOJI_ADMIN_PASSWORD="replace-with-at-least-24-chars-secret" \
+  -e BOJI_TIMEZONE="Asia/Shanghai" \
+  -v boji-data:/data \
+  ghcr.io/ciward/boji-mcp:latest
 ```
 
-首次安装可在 root shell 执行以下命令。将示例域名替换为本实例实际域名。`noclobber` 保护已有配置。
+#### 方式 B：Node.js 24+ 本地启动（含 5 日丰富演示数据）
 
 ```sh
+git clone https://github.com/Ciward/boji-mcp.git && cd boji-mcp
+npm ci && npm run setup && npm run build
+# 可选：写入 5 天演示餐食、食物库与模拟健康指标（隔离在 ./data/demo）
+BOJI_DATA_DIR=./data/demo npm run demo
+BOJI_DATA_DIR=./data/demo npm start
+```
+
+打开浏览器访问 **`http://127.0.0.1:8787`** 登录（密码见上方环境变量或 `.env` 中的 `BOJI_ADMIN_PASSWORD`）。
+登录后的 **「AI 连接」** 页面可直接一键复制你的 MCP 地址和黄金提示词；本地客户端直接填 **`http://127.0.0.1:8787/mcp`** 即可授权。
+
+---
+
+### 路径 2：零域名 2 分钟直连 ChatGPT / Gemini / Claude Web（临时试玩）
+
+还没有服务器和域名，但想立刻用手机 ChatGPT / Gemini 拍张饭试试？用 Cloudflare 免费的免账号临时隧道：
+
+```sh
+# 1. 启动临时 HTTPS 隧道（无需注册 Cloudflare）
+cloudflared tunnel --url http://127.0.0.1:8787
+# 复制输出的 https://<random>.trycloudflare.com
+
+# 2. 携带 BOJI_PUBLIC_URL 启动 Boji，即可在远程客户端填入 https://<random>.trycloudflare.com/mcp
+docker rm -f boji 2>/dev/null || true
+docker run -d --name boji -p 127.0.0.1:8787:8787 \
+  -e BOJI_PUBLIC_URL="https://<random>.trycloudflare.com" \
+  -e BOJI_ADMIN_PASSWORD="replace-with-at-least-24-chars-secret" \
+  -e BOJI_TIMEZONE="Asia/Shanghai" \
+  -v boji-data:/data \
+  ghcr.io/ciward/boji-mcp:latest
+```
+
+> ⚠️ 临时隧道重启后会更换域名，仅用于快速试玩；正式长期记账请走下方「路径 3」。
+
+---
+
+### 路径 3：5 分钟长期自托管（生产部署）
+
+只需一台 512 MiB 内存以上的服务器和一个 HTTPS 域名。
+
+#### 方案 A：一句话让你的 AI Agent 全自动部署（最省心）
+
+把下面这句话交给任意有 SSH/终端能力的 Agent（Claude Code / Codex / Cursor / OpenClaw），只需替换两个尖括号：
+
+> 请按 https://github.com/Ciward/boji-mcp 的 README，用 Docker Compose 把 Boji 部署到我的服务器 `<SSH 别名或主机>`，公开地址为 `<https://你的域名>`。部署完成后验证 `/healthz`、OAuth 发现端点和未认证 `/mcp` 返回 401，最后给我网页地址、管理密码的安全查看路径、完整 `/mcp` 地址，以及连接 AI 客户端后的首条测试指令。
+
+<details>
+<summary>📋 展开查看给部署 Agent 的标准执行规范</summary>
+
+1. 确认目标主机、持久磁盘、端口与 HTTPS 入口；若已有 Boji 实例，先备份数据库并沿用原密码与数据目录。
+2. 默认使用仓库根目录 [compose.yaml](compose.yaml)（默认拉取多架构 `ghcr.io/ciward/boji-mcp:latest`，也可 `--build` 本地构建）。创建权限为 `0600` 的配置，写入 `BOJI_PUBLIC_URL`（完整 HTTPS origin，不含末尾斜杠）、`BOJI_TIMEZONE` 与至少 24 字符的 `BOJI_ADMIN_PASSWORD`（首次安装用 `openssl rand -hex 32` 生成并直接写入文件，**严禁在聊天中打印明文密码**）。确保宿主机数据目录对容器 UID `1000` 可写。
+3. 反向代理（Caddy / Nginx / Cloudflare Tunnel）将公开地址全路径回源至 `127.0.0.1:8787` 并保留原始 `Host`。
+4. 验收：公网 `GET /healthz` 返回 `ok: true`；`/.well-known/oauth-authorization-server` 的 `issuer` 等于公开 origin；`/.well-known/oauth-protected-resource/mcp` 的 `resource` 指向公开 `/mcp`；匿名 `POST /mcp` 返回 `401`。
+5. 交付网页地址、`/mcp` 地址、服务器配置文件路径与下方客户端验证指令。
+
+</details>
+
+#### 方案 B：手动 3 步 Docker Compose
+
+```sh
+git clone https://github.com/Ciward/boji-mcp.git /opt/boji && cd /opt/boji
+sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/boji
+sudo install -d -m 0700 /etc/boji
+
 (umask 077; set -C; {
   echo 'BOJI_PUBLIC_URL=https://boji.example.org'
   echo 'BOJI_TIMEZONE=Asia/Shanghai'
@@ -41,69 +136,92 @@ sudo install -d -m 0700 /etc/boji
   echo 'COMPOSE_PROJECT_NAME=boji'
   printf 'BOJI_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)"
 } > /etc/boji/instance.env)
-cd /opt/boji
-docker compose --env-file /etc/boji/instance.env up -d --build
+
+docker compose --env-file /etc/boji/instance.env up -d
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
-默认宿主端口为 `127.0.0.1:8787`，容器端口固定为 `8787`。如有特定的受限回源地址，在配置中设置 `BOJI_BIND_ADDRESS` 和 `BOJI_BIND_PORT`。`BOJI_DATA_PATH` 是宿主机持久目录，`BOJI_ENV_FILE` 是注入服务容器的配置文件。宿主和容器内的路径可以不同。
+反向代理将 `https://boji.example.org` 全路径转发至 `http://127.0.0.1:8787` 并保留原 `Host` 即可。没有独立公网 IP 时可搭配内建的 [compose.tunnel.yaml](compose.tunnel.yaml) 接入 Cloudflare Tunnel；域名迁移、接管旧库、升级与回滚详见 [接入与部署文档](docs/implementation/接入与部署.md)。
 
-**可选 Cloudflare Tunnel。** 从 Cloudflare 的隧道管理页面获取 remotely-managed tunnel 的连接令牌。将令牌放在服务器上的 `/etc/boji/tunnel-token`，由 UID 1000 拥有，权限 `0400`。在 `instance.env` 添加 `BOJI_TUNNEL_TOKEN_FILE=/etc/boji/tunnel-token`。对于该隧道，把公开主机名路由的源站设为 `http://boji:8787`，保持原 Host。两个容器使用 Compose 服务名互相寻址。启用命令如下，后续升级也使用相同文件组合。
+---
 
-```sh
-docker compose --env-file /etc/boji/instance.env -f compose.yaml -f compose.tunnel.yaml up -d --build
+## 🤖 支持的 AI 客户端与提示词
+
+Boji 完整实现 **MCP Streamable HTTP + OAuth 2.1（PKCE S256 + DCR）**，一次授权后通过稳定 Refresh Token **永久保活**，也可在 Web 端 **「AI 连接」** 页面随时查看或单独撤销任意客户端。
+
+| AI 客户端 | 接入地址 | 认证方式 | 状态 |
+| --- | --- | --- | --- |
+| **ChatGPT（Web / 手机 App）** | `https://<你的域名>/mcp` | OAuth（动态注册 `none`） | ✅ 长期实测 |
+| **Gemini（Connected Apps）** | `https://<你的域名>/mcp` | OAuth（`client_secret_post` + `health.full`） | ✅ 长期实测 |
+| **Cursor / IDE Agent** | `https://<你的域名>/mcp` 或 `http://127.0.0.1:8787/mcp` | OAuth（动态注册 `none`） | ✅ 长期实测 |
+| **Claude（远程自定义连接器）** | `https://<你的域名>/mcp` | OAuth 2.1 + PKCE | 🟡 协议兼容 |
+| **OpenClaw / 其他 MCP 宿主** | 远程 HTTPS 或本地回环 `/mcp` | OAuth 2.1 + PKCE | 🟡 协议兼容 |
+
+### 1. 连接后的首条验证指令
+
+```text
+请调用 boji_get_context 告诉我账本当前的本地日期与时区，再只读查询今天已记录的餐食。
 ```
 
-**接管已有实例。** 先对当前账本做 SQLite 在线备份，将原实例配置和部署版本留作回滚。将原 `BOJI_PUBLIC_URL`、`BOJI_PUBLIC_URL_ALIASES`、管理密码或其原 verifier、时区复用到新配置。把 `BOJI_DATA_PATH` 指向已有数据库所在目录，延用原监听地址、端口与隧道凭据。优先在隔离目录用备份测试恢复，切换时先停止旧服务，再启动公开库版本；同一数据库只由一个实例写入。若旧版隧道指向静态容器 IP，应在切换时把源站更新为 `http://boji:8787`。验证网页登录、已有授权和健康来源都能访问原账本。
+### 2. 推荐系统提示词（直接粘贴到 ChatGPT Project / Gemini Gem / Claude Project）
 
-**跟随社区更新。** 记录当前 `git rev-parse HEAD`，备份账本和实例配置，再运行 `git pull --ff-only`，使用原 Compose 参数执行 `up -d --build`。检查公网健康、OAuth 发现和一次已授权的只读调用。回滚时停止新服务，检出旧提交，将升级前的数据库快照恢复到独立空目录，再使用与快照匹配的原配置和版本启动；切换前保留升级后的数据以便补录。
-
-## 可选：用 Node.js 在本机开发或试用
-
-在仓库根目录运行以下命令。需要 Node.js 24 或以上版本及 npm。
-
-```sh
-npm ci
-npm run setup
-npm run build
-npm start
+```text
+你是我的 Boji 饮食与健康记录助手。每次记餐前先调 boji_get_context 获取日期和时区，再对每种食物调 boji_search_food_library 搜索个人食物库。
+- 核对品牌/餐厅、规格做法与参考份量，确认匹配再复用基线，按本次端上的整份份量换算 nutrients，并写入 food_library_ref {id, version}；consumed_fraction 交由服务端乘一次，不要提前乘。
+- 未命中时可检索官方营养表/配料标签，保存可靠基线（附 source_urls 和 verified_at）；无法确认的营养值填 null，不用 0 代替；照片估算不能冒充官方值。
+- 多角度照片或吃完补充剩余（如“米饭吃了一半”）时，先读原餐 version 再调 boji_update_meal 修订，不重复新建。
+- 仅在收到 persisted:true 后回复已保存，并简要给出热量、蛋白质、主要假设与缺测项。
 ```
 
-1. 打开 `http://127.0.0.1:8787`，使用 `.env` 中的 `BOJI_ADMIN_PASSWORD` 登录。首次 setup 会生成随机密码。默认时区是 `Asia/Shanghai`，其他地区可在启动前修改 `BOJI_TIMEZONE`。
-2. 在网页新增早餐，填一项有营养标签的食物，把知道的数值填进去。缺少的营养数据留空，日汇总会保留缺测信息。
-3. 打开当日日记核对记录，试着修改份量，再看合计如何变化。账本默认保存在 `data/boji.sqlite`。
+---
 
-服务状态可通过 `curl http://127.0.0.1:8787/healthz` 查看。使用 Docker 时，先准备 `.env` 和可供容器用户 UID 1000 写入的 `data/`，再在根目录运行 `docker compose up -d --build`。根目录的 Compose 将端口绑定在主机回环地址。
+## 🖼️ 界面预览
 
-## 把 AI 助手接进账本
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/desktop-food-library.png" alt="个性化食物库" />
+      <p align="center"><strong>个性化食物库</strong>：沉淀常吃品牌与菜品基线、来源 URL 与版本历史</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/desktop-connections.png" alt="AI 连接与授权管理" />
+      <p align="center"><strong>AI 连接管理</strong>：一键复制 MCP 地址与提示词，独立撤销已授权客户端</p>
+    </td>
+  </tr>
+</table>
 
-给 Boji 配置 HTTPS 入口，将 `BOJI_PUBLIC_URL` 设为该入口的 origin，例如 `https://boji.example.org`，重新启动服务。在客户端添加 `https://boji.example.org/mcp`，选择 OAuth，在 Boji 授权页确认权限。先让助手执行一次只读操作，再试着写入。
+---
 
-> 请调用 `boji_get_context`，告诉我账本的日期和时区，然后查今天已经记录了哪些餐食。
+## 🏗️ 架构与核心能力
 
-> 帮我记午餐。这份便当的米饭吃了一半，其余吃完了。先查我的食物库，按实际份量记录，告诉我哪些营养值来自标签、哪些是估算。
+```mermaid
+flowchart LR
+    AI["ChatGPT / Gemini / Claude / Cursor"] -- "MCP (Streamable HTTP + OAuth 2.1)" --> Server["Boji 单体服务\nNode.js + Express"]
+    Web["手机 / 电脑浏览器"] -- "Cookie + CSRF" --> Server
+    Health["Apple Health XML / Health Auto Export"] -- "导入 / Bearer Ingest" --> Server
+    Server --> Store["SQLite 单文件账本\n餐食 · 历史 · 食物库 · 健康指标 · 授权"]
+```
 
-收到保存回执后，可以在网页打开同一餐复核。如果再发餐后剩余的照片，请助手修订原餐。不同客户端的授权入口和可用能力取决于宿主。[接入、权限与故障排查](docs/implementation/接入与部署.md)
+- **16 个结构化 MCP 工具**：覆盖上下文、餐食增删改查/回收站恢复、日汇总、1–90 天趋势、健康来源状态，以及个性化食物库全套检索与维护（均带幂等键与乐观锁版本控制）。
+- **Apple Health 集成**：支持大体积 `export.xml` 本地流式导入（内置防 XXE 安全解析与 Watch/iPhone 多设备防双计去重），也支持 **Health Auto Export** 自动 HTTP 推送步数、活动/静息能量、体重与睡眠。
+- **清晰的边界**：单人自托管账本，不调用外部模型 API、不存储照片原图、不做医疗诊断；当前无原生 iOS App 或服务端内置定时提醒。
 
-## 账本能保存什么
+---
 
-| 内容 | 使用方式 |
-| --- | --- |
-| 餐食和营养 | 每项食物保存本次整份的营养、实际食用比例、证据和可信度。服务端按比例计算一次，支持能量、蛋白质、碳水、脂肪、纤维、糖、钠和饱和脂肪。 |
-| 常吃的食品和菜品 | 保存参考份量、品牌或餐厅、来源和核实时间。餐食保留当时的营养快照，日后修改食物库仍可追溯旧记录。 |
-| Apple 健康数据 | 在网页创建来源，导入 Apple Health XML，或让 Health Auto Export 定期向设备专属接口推送支持的指标。网页显示最近接收时间和覆盖范围。 |
-| 日记与趋势 | 查看当天已记录的摄入和近七日变化，可手工更正、移入回收站或恢复。无记录日期保留为空。 |
+## 🛠️ 备份、导入与开发
 
-当前没有原生 iOS App、后台定时报告或内置模型推理。照片由接收它的 AI 客户端处理，使用外部客户端时应按其数据政策决定发送哪些内容。
+- **SQLite 一致性在线备份**：`npm run backup -- /安全备份目录`（安全包含 WAL 与授权记录，建议配合宿主机每周 cron + 压缩归档）。
+- **超大 Apple Health 导出导入**：HTTP 上传上限 20 MiB；完整历史 `export.xml` 请在主机执行 `npm run import:health -- --file /path/export.xml --database /var/lib/boji/boji.sqlite --source SOURCE_UUID --timezone Asia/Shanghai`。
+- **本地开发与测试**：`npm run check`、`npm test`、`npm run build`。
 
-## 数据与维护
+## 📄 开源协议
 
-- **备份与恢复**　构建完成后运行 `npm run backup -- /绝对备份目录` 生成 SQLite 一致性备份，其中含健康数据和授权记录。恢复到独立的空目录，核对记录后再切换。JSON 导出适合查看或分析账本数据。[恢复步骤](docs/implementation/接入与部署.md#备份恢复)
-- **历史导入**　HTTP XML 上限为 20 MiB。更大的 Apple Health 导出可通过 `npm run import:health` 在数据库所在主机分批导入。[参数与数据覆盖](docs/implementation/健康接入契约.md)
-- **本地开发**　运行 `npm run check`、`npm test` 和 `npm run build`。需要示例餐时，在独立演示数据目录运行 `BOJI_DATA_DIR=./data/demo npm run seed:demo -- --confirm-demo`，并用相同目录启动演示实例。
+本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源——欢迎自由自托管、二次开发与社区贡献；若基于修改版本对外提供网络服务，须按 AGPL-3.0 开源相应服务端改动。
 
-## 进一步阅读
+## 📚 进一步阅读
 
-- [项目详解](docs/项目详解.md) · [接口与数据模型](docs/implementation/API契约.md) · [授权契约](docs/implementation/授权契约.md)
-- [个性化食物库与份量换算](docs/implementation/个性化食物库.md) · [Agent 工作流与提示词](docs/Agent工作流与提示词.md)
-- [外部资料与兼容性依据](docs/资料来源与兼容性.md) · [长期设计与构想](docs/方案设计.md)
+- [项目详解：一顿饭如何流经 Boji](docs/项目详解.md)
+- [AI 客户端接入、部署、迁移与回滚](docs/implementation/接入与部署.md)
+- [API 与数据模型契约](docs/implementation/API契约.md) · [OAuth 2.1 授权契约](docs/implementation/授权契约.md)
+- [个性化食物库与份量换算](docs/implementation/个性化食物库.md) · [健康数据接入契约](docs/implementation/健康接入契约.md)
+- [Agent 工作流与提示词库](docs/Agent工作流与提示词.md) · [长期架构设计](docs/方案设计.md)

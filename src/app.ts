@@ -25,7 +25,7 @@ export function createApp(config:Config,store=new Store(join(config.dataDir,'boj
   app.use(express.json({limit:'2mb'}));app.use(express.urlencoded({extended:false,limit:'32kb'}));
   const health=new HealthService(store.db,config.timezone);
   const auth=createAuth(app,store.db,{publicUrl:config.publicUrl,publicUrlAliases:config.publicUrlAliases,adminPassword:config.adminPassword});
-  app.get('/healthz',(_req,res)=>res.json({ok:true,service:'boji-health-mcp',version:'0.2.0',schema_version:2}));
+  app.get('/healthz',(_req,res)=>res.json({ok:true,service:'boji-health-mcp',version:'0.3.0',schema_version:2}));
   app.post('/mcp',auth.requireMcp,async(req,res)=>{
     const mcp=createMcp(store,health,res.locals.auth.scopes,new URL('/.well-known/oauth-protected-resource/mcp',originsByHost.get(req.headers.host??'')??config.publicUrl).href);
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
@@ -53,10 +53,16 @@ export function createApp(config:Config,store=new Store(join(config.dataDir,'boj
   api.post('/foods/:id/restore',(req,res)=>res.json(store.changeFoodLibraryState(req.params.id,req.body,true)));
   api.get('/sources',(_req,res)=>res.json(health.listSources()));
   api.post('/sources',(req,res)=>res.status(201).json(health.createSource(req.body)));
-  api.put('/sources/:id/enabled',(req,res)=>res.json({source:health.setSourceEnabled(req.params.id,z.object({enabled:z.boolean()}).strict().parse(req.body).enabled)}));
+  const toggleSource: express.RequestHandler = (req, res) => res.json({source:health.setSourceEnabled(String(req.params.id),z.object({enabled:z.boolean()}).strict().parse(req.body).enabled)});
+  api.put('/sources/:id/enabled', toggleSource);
+  api.put('/sources/:id', toggleSource);
   api.post('/sources/:id/revoke',(req,res)=>res.json({source:health.revokeSource(req.params.id)}));
   api.post('/sources/:id/import-xml',express.text({type:['application/xml','text/xml'],limit:'20mb'}),(req,res)=>{if(typeof req.body!=='string')throw new AppError(400,'xml_required','以 application/xml 上传解压后的 export.xml');res.json(health.importXml(req.params.id,req.body));});
-  api.get('/export',(_req,res)=>{res.set('Content-Disposition','attachment; filename="boji-export.json"');res.json({...store.exportData(),health:health.exportData()});});
+  api.get('/export',(req,res)=>{
+    const includeSamples = req.query.include_health_samples === 'true' ? true : req.query.include_health_samples === 'false' ? false : undefined;
+    res.set('Content-Disposition','attachment; filename="boji-export.json"');
+    res.json({...store.exportData(),health:health.exportData({includeSamples,maxSamples:50_000})});
+  });
   app.use('/api/v1',api);
   app.post('/ingest/v1/:sourceId',(req,res)=>{
     const token=req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1]??'';
