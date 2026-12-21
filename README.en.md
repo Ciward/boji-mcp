@@ -9,8 +9,9 @@
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square)](https://github.com/Ciward/boji-mcp/pkgs/container/boji-mcp)
 [![Storage](https://img.shields.io/badge/Storage-Single%20SQLite-2E7D32?style=flat-square)](docs/implementation/API契约.md)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-555555?style=flat-square)](LICENSE)
+[![Sponsor: TokenLab](https://img.shields.io/badge/Sponsor-TokenLab%20AI%20Gateway-0D1830?style=flat-square)](https://ai.tokenlab.pro/?utm_source=github&utm_medium=badge_en&utm_campaign=boji-mcp)
 
-[简体中文](README.md) · [60-Second Quickstart](#-fastest-onboarding-paths) · [AI Clients & Prompt](#-supported-ai-clients--system-prompt) · [Screenshots](#-interface-preview)
+[简体中文](README.md) · [60-Second Quickstart](#-fastest-onboarding-paths) · [AI Clients & Prompt](#-supported-ai-clients--system-prompt) · [Screenshots](#-interface-preview) · [Sponsor](#-sponsor)
 
 </div>
 
@@ -26,6 +27,12 @@
   <img src="docs/assets/desktop-diary.png" alt="Boji desktop food diary with Apple Health summary" width="76%" />
   <img src="docs/assets/mobile-diary.png" alt="Boji mobile food diary" width="21%" />
 </div>
+
+<p align="center">
+  <a href="https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_banner_en&utm_campaign=boji-mcp" target="_blank">
+    <img src="docs/assets/sponsor-tokenlab-en.png" alt="Sponsored by TokenLab — Unified AI API Gateway for GPT, Claude, Gemini & DeepSeek" width="98%" />
+  </a>
+</p>
 
 ---
 
@@ -185,6 +192,16 @@ flowchart LR
 - **Explicit Boundaries**: single-user self-hosted ledger; zero built-in LLM API calls; does not store raw meal photos; not a medical or diagnostic tool.
 
 ---
+
+## 💛 Sponsor
+
+Boji is sponsored by **[TokenLab AI API Gateway](https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_sponsor_en&utm_campaign=boji-mcp)**.
+
+Boji itself makes zero LLM API calls — if you use **OpenClaw, Claude Code, Cursor, Cherry Studio**, or any custom-API MCP agent to deploy Boji and analyze meal photos, **TokenLab** gives you one unified gateway:
+
+- **OpenAI & Claude-compatible API**: Access **GPT, Claude, Gemini, DeepSeek, Kimi, GLM**, and GPT image generation through a single key and dashboard.
+- **Transparent pay-as-you-go pricing**: Public recharge rate of **¥1 RMB = $1 API credit** with unified usage & key management.
+- **Visit**: [https://ai.tokenlab.pro](https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_sponsor_en&utm_campaign=boji-mcp) *(independent API gateway service, not affiliated with model vendors)*.
 
 ## 📄 License
 

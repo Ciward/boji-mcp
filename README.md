@@ -9,8 +9,9 @@
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square)](https://github.com/Ciward/boji-mcp/pkgs/container/boji-mcp)
 [![Storage](https://img.shields.io/badge/Storage-Single%20SQLite-2E7D32?style=flat-square)](docs/implementation/API契约.md)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-555555?style=flat-square)](LICENSE)
+[![Sponsor: TokenLab](https://img.shields.io/badge/Sponsor-TokenLab%20AI%20Gateway-0D1830?style=flat-square)](https://ai.tokenlab.pro/?utm_source=github&utm_medium=badge&utm_campaign=boji-mcp)
 
-[English](README.en.md) · [60 秒上手](#-最快上手路径) · [客户端接入](#-支持的-ai-客户端与提示词) · [界面预览](#-界面预览) · [项目详解](docs/项目详解.md)
+[English](README.en.md) · [60 秒上手](#-最快上手路径) · [客户端接入](#-支持的-ai-客户端与提示词) · [界面预览](#-界面预览) · [赞助商](#-赞助商) · [项目详解](docs/项目详解.md)
 
 </div>
 
@@ -26,6 +27,12 @@
   <img src="docs/assets/desktop-diary.png" alt="Boji 桌面端饮食日记与 Apple Health 同屏视图" width="76%" />
   <img src="docs/assets/mobile-diary.png" alt="Boji 移动端饮食日记" width="21%" />
 </div>
+
+<p align="center">
+  <a href="https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_banner&utm_campaign=boji-mcp" target="_blank">
+    <img src="docs/assets/sponsor-tokenlab.png" alt="Sponsored by TokenLab — 1 元充 1 美元，统一稳定的 AI API 网关，支持 GPT / Claude / Gemini / DeepSeek" width="98%" />
+  </a>
+</p>
 
 ---
 
@@ -213,6 +220,16 @@ flowchart LR
 - **SQLite 一致性在线备份**：`npm run backup -- /安全备份目录`（安全包含 WAL 与授权记录，建议配合宿主机每周 cron + 压缩归档）。
 - **超大 Apple Health 导出导入**：HTTP 上传上限 20 MiB；完整历史 `export.xml` 请在主机执行 `npm run import:health -- --file /path/export.xml --database /var/lib/boji/boji.sqlite --source SOURCE_UUID --timezone Asia/Shanghai`。
 - **本地开发与测试**：`npm run check`、`npm test`、`npm run build`。
+
+## 💛 赞助商
+
+本项目由 **[TokenLab AI API 网关](https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_sponsor&utm_campaign=boji-mcp)** 赞助支持。
+
+Boji 本身不内置模型、不收取任何 AI 调用费——如果你正在使用 **OpenClaw、Claude Code、Cursor、Cherry Studio** 等支持自定义 API 的客户端或 Agent 来自动部署 Boji、识图记餐与检索食物营养，可以直接使用 **TokenLab**：
+
+- **一站聚合主流前沿模型**：原生兼容 OpenAI 与 Claude API 协议，统一调用 **GPT、Claude、Gemini、DeepSeek、Kimi、GLM** 及 GPT 生图。
+- **高性价比公开充值**：**1 元人民币充 1 美元额度**，按需消费、控制台统一管理 API Key 与用量。
+- **即刻体验**：[https://ai.tokenlab.pro](https://ai.tokenlab.pro/?utm_source=github&utm_medium=readme_sponsor&utm_campaign=boji-mcp) *(独立 API 网关服务，非模型厂商官方网站)*。
 
 ## 📄 开源协议
 
