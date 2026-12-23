@@ -76,7 +76,7 @@ export class Store {
     const batch=bridgeId?{...parsed,source_id:bridgeId}:parsed;
     // A source token must not reserve or probe another principal's operation keys.
     const key=bridgeId?`bridge/${bridgeId}/${batch.idempotency_key}`:batch.idempotency_key;
-    const receipt=this.operation(key,{action:'upsert_health_batch',batch},()=>health.ingestAppleBatch(batch));
+    const receipt=this.operation(key,{action:'upsert_health_batch',batch},()=>health.ingestAppleBatch(batch,Boolean(bridgeId)));
     return health.appleReceipt(receipt);
   }
   private writeHistory(meal:Meal,operation:string,actor:string){this.db.prepare('INSERT INTO meal_history VALUES(?,?,?,?,?,?)').run(meal.id,meal.version,operation,actor,meal.updated_at,JSON.stringify(meal));this.bump();}

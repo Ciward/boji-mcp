@@ -120,7 +120,7 @@ test('invalid or conflicting payloads roll back source, samples and operation ke
     {daily:[{date, blood_oxygen: 101}]}, {daily:[{date, heart_rate:{avg:120,min:60,max:90}}]},
     {daily: [{date, steps:1},{date:'2026-12-10',steps:2}]}, {daily:Array(32).fill({date, steps: 1})},
     {workouts:[{...workout, date:'2026-11-10'}]}, {sleep:[{...night, end:night.start}]},
-    {sleep:[{...night, asleepMinutes:700}]}, {workouts:[{...workout, end:date+'T20:00:00'}]},
+    {sleep:[{...night, inBedMinutes:10}]}, {sleep:[{...night, asleepMinutes:700}]}, {workouts:[{...workout, end:date+'T20:00:00'}]},
     {daily:[{date, steps:10},{date, steps:20}]}, {daily:[{date,steps:5}], unexpected:true},
   ]) assert.throws(() => write({idempotency_key:'bad-retry', ...bad}));
   assert.equal(health.listSources().items.length, 0);
@@ -143,4 +143,35 @@ test('day buckets follow DST and never shift a late measurement to the next date
   assert.equal(health.dailySummary('2026-11-01').workouts.length, 1);
   assert.equal(health.dailySummary('2026-11-02').metrics.steps.value, 3);
   assert.equal(health.dailySummary('2026-11-02').workouts.length, 0);
+});
+
+test('a corrected end replaces the earlier interval in details, totals and trends but keeps adjacent sessions', t => {
+  const { store, health, write } = ledger();
+  t.after(() => store.close());
+  const partial = { ...night, end: date+'T06:00:00+08:00', asleepMinutes: 420, inBedMinutes: 420, stages: null };
+  write({idempotency_key:'interval-incomplete', sleep:[partial, nap],
+    workouts:[{...workout, end:date+'T19:30:00+08:00', durationMinutes:30}]});
+  write({idempotency_key:'interval-complete', sleep:[{...night, asleepMinutes:480, stages:null}],
+    workouts:[workout, {...workout, start:workout.end, end:date+'T20:15:00+08:00', durationMinutes:15}]});
+  const day = health.dailySummary(date);
+  assert.deepEqual(day.sleep.map(item => item.asleepMinutes), [480, 25]);
+  assert.deepEqual(day.workouts.map(item => item.durationMinutes), [50, 15]);
+  assert.equal(day.metrics.sleep.value, 505/60);
+  assert.equal(day.metrics.workout.value, 65);
+  assert.equal(day.metrics.sleep.discarded_overlap_samples, 1);
+  assert.equal(day.metrics.workout.discarded_overlap_samples, 1);
+  const trend = health.withTrends({items:[{date}]}).items[0].health;
+  assert.equal(trend.sleep, 505/60);
+  assert.equal(trend.workout, 65);
+});
+
+test('bridge and OAuth operation keys are independent even on one source', t => {
+  const { store, health, write } = ledger();
+  t.after(() => store.close());
+  const { source } = health.createSource({kind:'apple_health_incremental', name:'Watch'});
+  const batch = {source_id:source.id, idempotency_key:'shared-key', daily:[{date, steps:1}]};
+  assert.equal(store.upsertHealthBatch(health,batch,source.id).inserted,1);
+  assert.equal(write({...batch,daily:[{date,steps:2}]}).updated,1);
+  assert.equal(store.upsertHealthBatch(health,batch,source.id).replayed,true);
+  assert.equal(health.dailySummary(date).metrics.steps.value,2);
 });

@@ -208,6 +208,25 @@ function overlaps(row: StoredSample, intervals: [number, number][]): boolean {
   return false;
 }
 
+// Incremental sessions carry durations, not a continuous observation of the
+// entire interval. Prefer the latest correction within each device and keep
+// whole non-overlapping sessions only. UTC strings sort in chronological order.
+function selectSessions(streams: [string, StoredSample[]][]) {
+  const kept: StoredSample[] = [];
+  for (const [, stream] of streams) {
+    for (const row of stream.sort((a, b) => b.changed_seq - a.changed_seq)) {
+      let lo = 0, hi = kept.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (kept[mid].end_at <= row.start_at) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo === kept.length || kept[lo].start_at >= row.end_at) kept.splice(lo, 0, row);
+    }
+  }
+  return kept;
+}
+
 interface Sample {
   key: string;
   external_id: string | null;
@@ -474,7 +493,7 @@ export class HealthService {
     return String(enabled[0].id);
   }
 
-  ingestAppleBatch(payload: unknown) {
+  ingestAppleBatch(payload: unknown, bridge = false) {
     boundedJson(payload);
     const input = parse(appleBatchSchema, payload);
     const samples: Sample[] = [], dates: string[] = [];
@@ -507,7 +526,8 @@ export class HealthService {
       if (duration > elapsed + 1) invalid();
       if (!workout) {
         const { core = 0, deep = 0, rem = 0, awake = 0 } = item.stages ?? {};
-        if ((item.inBedMinutes ?? 0) > elapsed + 1 || (core ?? 0) + (deep ?? 0) + (rem ?? 0) > duration + 2 ||
+        if (item.inBedMinutes != null && (item.inBedMinutes > elapsed + 1 || item.inBedMinutes + 1 < duration)) invalid();
+        if ((core ?? 0) + (deep ?? 0) + (rem ?? 0) > duration + 2 ||
             (awake ?? 0) + duration > elapsed + 2) invalid();
       }
       const metric = workout ? 'workout' : 'sleep';
@@ -527,7 +547,8 @@ export class HealthService {
     return this.atomic(() => {
       const id = this.appleSource(input.source_id);
       const batch = { samples, deletions: [], skipped: 0, unsupported_metrics: 0 };
-      const receipt = this.persist(id, hash(canonical(input)), batch, input.idempotency_key);
+      const receipt = this.persist(id, hash(canonical([bridge, input])), batch,
+        bridge ? `bridge/${input.idempotency_key}` : input.idempotency_key);
       return { ...receipt, affected_start: first, affected_end: last };
     });
   }
@@ -762,7 +783,7 @@ export class HealthService {
         .filter((at): at is string => !!at).sort().at(-1);
       if (last) {
         weightDate = this.localDay(last);
-        weight = this.summarizeDay(weightDate, sources, true).metrics.weight;
+        weight = this.summarizeDay(weightDate, sources, 'weight').metrics.weight;
       }
     }
     const latest_weight = weight.value === null ? null : { date: weightDate, value: weight.value, unit: weight.unit, source_id: weight.source_id };
@@ -774,14 +795,14 @@ export class HealthService {
   withTrends<T extends { date: string }>(nutrition: { items: T[] }) {
     const sources = this.listSources().items;
     const items = nutrition.items.map(item => {
-      const { metrics: dayMetrics } = this.summarizeDay(item.date, sources);
+      const { metrics: dayMetrics } = this.summarizeDay(item.date, sources, 'trend');
       const health = Object.fromEntries(metrics.map(key => [key, dayMetrics[key].value]));
       return { ...item, health };
     });
     return { items, sources, timezone: this.timezone, health_revision: this.version() };
   }
 
-  private summarizeDay(date: string, sources: ReturnType<HealthService['listSources']>['items'], weightOnly = false) {
+  private summarizeDay(date: string, sources: ReturnType<HealthService['listSources']>['items'], mode: 'full' | 'trend' | 'weight' = 'full') {
     day(date);
     const next = new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
     const lower = this.dayBoundary(date), upper = this.dayBoundary(next);
@@ -792,7 +813,7 @@ export class HealthService {
     };
     const workouts: Record<string, unknown>[] = [], sleep: Record<string, unknown>[] = [];
     // Split wake-day sleep from activity so existing source/metric and date indexes apply.
-    const rows = (weightOnly
+    const rows = (mode === 'weight'
       ? this.db.prepare("SELECT h.* FROM health_sources s CROSS JOIN health_samples h ON h.source_id=s.id WHERE s.enabled=1 AND h.deleted=0 AND h.ignored=0 AND h.metric='weight' AND h.start_at>=? AND h.start_at<?").all(lower, upper)
       : this.db.prepare(`SELECT h.* FROM health_sources s CROSS JOIN health_samples h ON h.source_id=s.id
       WHERE s.enabled=1 AND h.deleted=0 AND h.ignored=0
@@ -821,7 +842,10 @@ export class HealthService {
         .sort(([ka, a], [kb, b]) => priority(b) - priority(a) || latestGroup(a, b) || ka.localeCompare(kb));
       let chosen = streams[0]?.[1] ?? [];
       let discarded = 0;
-      if (chosen[0]?.record_kind === 'sample' && metric !== 'weight') {
+      if (selectedSource?.kind === 'apple_health_incremental' && (metric === 'sleep' || metric === 'workout')) {
+        chosen = selectSessions(streams);
+        discarded = connectionRows.length - chosen.length;
+      } else if (chosen[0]?.record_kind === 'sample' && metric !== 'weight') {
         for (const [, stream] of streams.slice(1)) {
           const coverage = mergedIntervals(chosen);
           const additions = stream.filter(row => !overlaps(row, coverage));
@@ -838,7 +862,7 @@ export class HealthService {
       if (!chosen.length) { result[metric] = empty; continue; }
       const source = selectedSource!;
       const incremental = source.kind === 'apple_health_incremental';
-      if (metric === 'workout' || (metric === 'sleep' && incremental)) {
+      if (mode === 'full' && (metric === 'workout' || (metric === 'sleep' && incremental))) {
         const records = metric === 'workout' ? workouts : sleep;
         for (const row of [...chosen].sort((a, b) => a.start_at.localeCompare(b.start_at))) {
           const details = JSON.parse(row.details_json);
@@ -848,7 +872,7 @@ export class HealthService {
           });
         }
       }
-      if (metric === 'heart_rate') {
+      if (mode === 'full' && metric === 'heart_rate') {
         const { avg, min, max } = JSON.parse(chosen[0].details_json);
         Object.assign(empty, { avg, min, max });
       }
