@@ -179,6 +179,10 @@ You are my Boji diet and health logging assistant. Before logging any meal, call
 - Only confirm a save after receiving persisted:true, and briefly summarize calories, protein, key assumptions, and missing fields.
 ```
 
+### 3. Sync Apple Health through Grok Bot
+
+If Grok Bot already has access to your health data and a Boji MCP connection, use the [Chinese sync prompt and sample JSON](docs/implementation/Grok-Bot-健康同步.md). Group daily metrics, workouts and sleep by the ledger’s timezone, send up to 31 days per call to `boji_upsert_health_batch`, then read back the daily summaries. Boji OAuth grants access to the ledger only. Device permissions are separate.
+
 ---
 
 ## 🖼️ Interface Preview
@@ -204,11 +208,11 @@ You are my Boji diet and health logging assistant. Before logging any meal, call
 flowchart LR
     AI["ChatGPT / Gemini / Claude / Cursor"] -- "MCP (Streamable HTTP + OAuth 2.1)" --> Server["Boji Monolith\nNode.js + Express"]
     Web["Mobile / Desktop Browser"] -- "Cookie + CSRF" --> Server
-    Health["Apple Health XML / Health Auto Export"] -- "Import / Bearer Ingest" --> Server
+    Health["Apple Health XML / Health Auto Export / Incremental JSON"] -- "Import / Bearer Ingest" --> Server
     Server --> Store["Single SQLite Ledger\nMeals · Revisions · Food Library · Health · OAuth"]
 ```
 
-- **16 Structured MCP Tools**: context, meal CRUD + soft-delete/restore, daily summary, 1–90 day trends, health source status, and full personalized food library search/CRUD (all protected with idempotency keys & optimistic concurrency versions).
+- **17 structured MCP tools** cover context, meal and food library management, health batch writes, source status, daily summaries and 1–90 day trends. All writes use idempotency keys. Changes to meals and food library entries also check record versions.
 - **Apple Health Support**: XXE-hardened streaming CLI import for large `export.xml` archives (with Apple Watch / iPhone overlap deduplication), plus bearer-token HTTP ingest for **Health Auto Export** (steps, active/basal energy, weight, sleep).
 - **Explicit Boundaries**: single-user self-hosted ledger; zero built-in LLM API calls; does not store raw meal photos; not a medical or diagnostic tool.
 

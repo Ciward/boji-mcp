@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { DatabaseSync } from 'node:sqlite';
 import { SaxesParser, type SaxesTagPlain } from 'saxes';
 import { z } from 'zod';
+import { appleBatchSchema, appleDailyMetrics } from './apple-health.js';
 
 export class HealthError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -10,10 +11,15 @@ export class HealthError extends Error {
   }
 }
 
-const kinds = ['apple_xml', 'health_auto_export', 'generic'] as const;
-const metrics = ['steps', 'active_energy', 'basal_energy', 'weight', 'sleep', 'workout'] as const;
+const kinds = ['apple_xml', 'health_auto_export', 'generic', 'apple_health_incremental'] as const;
+const legacyMetrics = ['steps', 'active_energy', 'basal_energy', 'weight', 'sleep', 'workout'] as const;
+type LegacyMetric = typeof legacyMetrics[number];
+const appleMetrics = [...appleDailyMetrics, 'sleep', 'workout'] as const;
+const metrics = [...new Set([...legacyMetrics, ...appleMetrics])];
 export type HealthMetric = typeof metrics[number];
 type SourceKind = typeof kinds[number];
+// Unlisted kinds retain the existing latest-coverage tie breaker.
+const sourcePriority: SourceKind[] = ['apple_health_incremental'];
 const text = z.string().trim().min(1).max(256);
 const idSchema = z.uuid();
 const quantity = z.number().finite().min(0).max(1e12);
@@ -23,15 +29,18 @@ const xmlLimit = 20 * 1024 * 1024;
 const recordLimit = 100_000;
 const units: Record<HealthMetric, string> = {
   steps: 'count', active_energy: 'kcal', basal_energy: 'kcal', weight: 'kg', sleep: 'hr', workout: 'min',
+  exercise_minutes: 'min', walking_running_distance: 'm', heart_rate: 'bpm', resting_heart_rate: 'bpm',
+  heart_rate_variability: 'ms', walking_heart_rate_average: 'bpm', respiratory_rate: 'breaths/min',
+  vo2_max: 'mL/kg/min', blood_oxygen: '%', mindful_minutes: 'min',
 };
-const xmlMetrics: Record<string, HealthMetric> = {
+const xmlMetrics: Record<string, LegacyMetric> = {
   HKQuantityTypeIdentifierStepCount: 'steps',
   HKQuantityTypeIdentifierActiveEnergyBurned: 'active_energy',
   HKQuantityTypeIdentifierBasalEnergyBurned: 'basal_energy',
   HKQuantityTypeIdentifierBodyMass: 'weight',
   HKCategoryTypeIdentifierSleepAnalysis: 'sleep',
 };
-const autoMetrics: Record<string, HealthMetric> = {
+const autoMetrics: Record<string, LegacyMetric> = {
   step_count: 'steps', active_energy: 'active_energy', basal_energy_burned: 'basal_energy',
   'weight_&_body_mass': 'weight', sleep_analysis: 'sleep',
 };
@@ -95,10 +104,10 @@ function timestamp(input: unknown): string {
   if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999) invalid();
   return date.toISOString();
 }
-function normalize(metric: HealthMetric, value: unknown, unit: unknown): number {
+function normalize(metric: LegacyMetric, value: unknown, unit: unknown): number {
   const amount = parse(quantity, value);
   if (typeof unit !== 'string') invalid();
-  const conversions: Record<HealthMetric, Record<string, number>> = {
+  const conversions: Record<LegacyMetric, Record<string, number>> = {
     steps: { count: 1 }, active_energy: { kcal: 1, kJ: 1 / 4.184 }, basal_energy: { kcal: 1, kJ: 1 / 4.184 },
     weight: { kg: 1, g: 0.001, lb: 0.45359237 }, sleep: { hr: 1, h: 1, min: 1 / 60, s: 1 / 3600 },
     workout: { min: 1, hr: 60, h: 60, s: 1 / 60 },
@@ -237,6 +246,7 @@ interface Batch {
   skipped: number; unsupported_metrics: number;
 }
 interface MetricSummary {
+  avg?: number; min?: number; max?: number;
   value: number | null; unit: string; source_id: string | null; source_name: string | null;
   source_kind: SourceKind | null; original_source_name: string | null; record_kind: string | null;
   sample_count: number; available_sources: number; ignored_source_count: number;
@@ -245,7 +255,7 @@ interface MetricSummary {
 }
 
 const genericSampleSchema = z.object({
-  external_id: text.optional(), metric: z.enum(metrics), record_kind: z.enum(['sample', 'aggregate']).default('sample'),
+  external_id: text.optional(), metric: z.enum(legacyMetrics), record_kind: z.enum(['sample', 'aggregate']).default('sample'),
   start_at: text, end_at: text.optional(), value: quantity, unit: text,
   source_name: text.default('unspecified'), device: z.string().max(2048).default(''), revision: revisionSchema.default(1),
 }).strict();
@@ -381,9 +391,10 @@ export class HealthService {
       created_at: row.created_at, last_received_at: row.last_received_at, last_batch_status: row.last_batch_status,
       coverage_start: coverageStart, coverage_end: coverageEnd,
       coverage_complete: false as const, sample_count: Number(sampleCount),
-      metrics: row.kind === 'health_auto_export' ? metrics.filter(m => m !== 'workout') : [...metrics],
+      metrics: row.kind === 'apple_health_incremental' ? [...appleMetrics]
+        : row.kind === 'health_auto_export' ? legacyMetrics.filter(m => m !== 'workout') : [...legacyMetrics],
       observed_metrics: observed, modes: [row.kind === 'apple_xml' ? 'file_import' : 'push'],
-      supports_deletions: row.kind === 'generic', supports_history: true, supports_incremental: row.kind === 'generic',
+      supports_deletions: row.kind === 'generic', supports_history: true, supports_incremental: row.kind === 'generic' || row.kind === 'apple_health_incremental',
       coverage_status: coverageEnd === null ? 'no_data' : 'observed_only',
       source_priority: JSON.parse(row.priority_names_json) as string[],
     };
@@ -398,7 +409,7 @@ export class HealthService {
     });
     return { source: this.sourceView(this.source(id)), token };
   }
-  listSources() { return { items: (this.db.prepare('SELECT * FROM health_sources ORDER BY created_at,id').all() as unknown as SourceRow[]).map(row => this.sourceView(row)) }; }
+  listSources() { return { source_priority: sourcePriority, items: (this.db.prepare('SELECT * FROM health_sources ORDER BY created_at,id').all() as unknown as SourceRow[]).map(row => this.sourceView(row)) }; }
   authenticateSource(id: string, token: string): boolean {
     if (!idSchema.safeParse(id).success || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return false;
     const row = this.db.prepare('SELECT token_hash,enabled FROM health_sources WHERE id=?').get(id);
@@ -437,6 +448,99 @@ export class HealthService {
       }
     });
     return { id: sampleId, ignored, data_revision: this.version() };
+  }
+
+  // Find the first instant of a local calendar date. Do not assume a fixed
+  // offset, a 24-hour day, or that the zone has a midnight on a DST change.
+  private dayBoundary(date: string): string {
+    const midnight = Date.parse(date + 'T00:00:00Z');
+    let lo = midnight - 86400000, hi = midnight + 86400000;
+    while (hi - lo > 1000) {
+      const mid = Math.floor((lo + hi) / 2000) * 1000;
+      if (this.localDay(new Date(mid).toISOString()) < date) lo = mid;
+      else hi = mid;
+    }
+    return new Date(hi).toISOString();
+  }
+
+  private appleSource(requested?: string) {
+    const kind = 'apple_health_incremental';
+    if (requested) return this.source(requested, kind).id;
+    const rows = this.db.prepare('SELECT id, enabled FROM health_sources WHERE kind=?').all(kind);
+    if (!rows.length) return this.createSource({ name: 'Apple Health 增量同步', kind }).source.id;
+    const enabled = rows.filter(row => row.enabled);
+    if (!enabled.length) throw new HealthError(403, 'SOURCE_DISABLED', '增量来源已停用或撤销，请先在数据源页面处理。');
+    if (enabled.length > 1) throw new HealthError(409, 'SOURCE_REQUIRED', '有多个增量来源，请明确指定 source_id。');
+    return String(enabled[0].id);
+  }
+
+  ingestAppleBatch(payload: unknown) {
+    boundedJson(payload);
+    const input = parse(appleBatchSchema, payload);
+    const samples: Sample[] = [], dates: string[] = [];
+    for (const item of input.daily ?? []) {
+      const date = day(item.date);
+      const anchor = this.dayBoundary(date);
+      if (this.localDay(anchor) !== date) invalid();
+      const before = samples.length;
+      for (const metric of appleDailyMetrics) {
+        const field = item[metric];
+        if (field == null) continue;
+        const value = typeof field === 'number' ? field : field.avg;
+        samples.push({
+          key: `daily:${metric}:${date}`, external_id: null, metric, record_kind: 'aggregate',
+          start_at: anchor, end_at: anchor, source_name: 'Apple Health', device: '',
+          value, unit: units[metric], original_value: value, original_unit: units[metric],
+          details: { date, ...(typeof field === 'number' ? {} : field) }, revision: null,
+        });
+      }
+      if (samples.length === before) invalid('EMPTY_DAY', '每日记录需至少一个有效指标。');
+      dates.push(date);
+    }
+    for (const item of [...input.workouts ?? [], ...input.sleep ?? []]) {
+      const start = timestamp(item.start), end = timestamp(item.end);
+      const elapsed = (Date.parse(end) - Date.parse(start)) / 60000;
+      const workout = 'activity' in item;
+      const date = day(item.date);
+      if (elapsed <= 0 || this.localDay(workout ? start : end) !== date) invalid('INVALID_INTERVAL', '核对起止时间和训练开始日或睡眠醒来日。');
+      const duration = workout ? item.durationMinutes : item.asleepMinutes;
+      if (duration > elapsed + 1) invalid();
+      if (!workout) {
+        const { core = 0, deep = 0, rem = 0, awake = 0 } = item.stages ?? {};
+        if ((item.inBedMinutes ?? 0) > elapsed + 1 || (core ?? 0) + (deep ?? 0) + (rem ?? 0) > duration + 2 ||
+            (awake ?? 0) + duration > elapsed + 2) invalid();
+      }
+      const metric = workout ? 'workout' : 'sleep';
+      const identity = workout ? [item.activity, start, end, item.source] : [start, end, item.source];
+      samples.push({
+        key: `${metric}:${hash(canonical(identity))}`, external_id: null, metric, record_kind: 'sample',
+        start_at: start, end_at: end, source_name: item.source, device: '',
+        value: workout ? duration : duration / 60, unit: units[metric], original_value: duration, original_unit: 'min',
+        details: { ...item, start, end }, revision: null,
+      });
+      dates.push(date);
+    }
+    dates.sort();
+    const first = dates[0], last = dates.at(-1)!;
+    if (!dates.length || Date.parse(last) - Date.parse(first) >= 31 * 86400000)
+      invalid('INVALID_BATCH_RANGE', '每批需包含 1–31 个本地日内的数据。');
+    return this.atomic(() => {
+      const id = this.appleSource(input.source_id);
+      const batch = { samples, deletions: [], skipped: 0, unsupported_metrics: 0 };
+      const receipt = this.persist(id, hash(canonical(input)), batch, input.idempotency_key);
+      return { ...receipt, affected_start: first, affected_end: last };
+    });
+  }
+
+  appleReceipt(receipt: HealthReceipt & { affected_start: string; affected_end: string }) {
+    const source = this.source(receipt.source_id, 'apple_health_incremental');
+    const skipped = receipt.replayed ? receipt.supported : receipt.unchanged;
+    return {
+      ...receipt, persisted: true, skipped, unchanged: skipped,
+      inserted: receipt.replayed ? 0 : receipt.inserted, updated: receipt.replayed ? 0 : receipt.updated,
+      coverage_start: source.coverage_start, coverage_end: source.coverage_end, last_received_at: source.last_received_at,
+      data_revision: this.version(),
+    };
   }
 
   ingestGeneric(id: string, payload: unknown): HealthReceipt {
@@ -646,26 +750,66 @@ export class HealthService {
   }
 
   dailySummary(date: string) {
+    const sources = this.listSources().items;
+    const current = this.summarizeDay(date, sources);
+    let weight = current.metrics.weight, weightDate = date;
+    if (weight.value === null) {
+      // Indexed seek per source, followed by normal source selection on the
+      // last measurement date. Never carry tomorrow's weight into history.
+      const before = this.dayBoundary(date);
+      const lookup = this.db.prepare("SELECT start_at FROM health_samples WHERE source_id=? AND deleted=0 AND ignored=0 AND metric='weight' AND start_at<? ORDER BY start_at DESC LIMIT 1");
+      const last = sources.filter(s => s.enabled).map(s => lookup.get(s.id, before)?.start_at as string | undefined)
+        .filter((at): at is string => !!at).sort().at(-1);
+      if (last) {
+        weightDate = this.localDay(last);
+        weight = this.summarizeDay(weightDate, sources, true).metrics.weight;
+      }
+    }
+    const latest_weight = weight.value === null ? null : { date: weightDate, value: weight.value, unit: weight.unit, source_id: weight.source_id };
+    return { date, timezone: this.timezone, data_revision: this.version(), source_priority: sourcePriority,
+      selection_policy: 'source_priority_then_latest_coverage_then_change_sequence; device_priority_then_watch_then_iphone; nonoverlapping_whole_samples',
+      sources, ...current, latest_weight };
+  }
+
+  withTrends<T extends { date: string }>(nutrition: { items: T[] }) {
+    const sources = this.listSources().items;
+    const items = nutrition.items.map(item => {
+      const { metrics: dayMetrics } = this.summarizeDay(item.date, sources);
+      const health = Object.fromEntries(metrics.map(key => [key, dayMetrics[key].value]));
+      return { ...item, health };
+    });
+    return { items, sources, timezone: this.timezone, health_revision: this.version() };
+  }
+
+  private summarizeDay(date: string, sources: ReturnType<HealthService['listSources']>['items'], weightOnly = false) {
     day(date);
-    const midnight = Date.parse(`${date}T00:00:00Z`);
-    const lower = new Date(midnight - 86400000).toISOString(), upper = new Date(midnight + 2 * 86400000).toISOString();
+    const next = new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+    const lower = this.dayBoundary(date), upper = this.dayBoundary(next);
+    const byId = new Map(sources.map(source => [source.id, source]));
+    const rank = (id: string) => {
+      const index = sourcePriority.indexOf(byId.get(id)!.kind);
+      return index === -1 ? 0 : sourcePriority.length - index;
+    };
+    const workouts: Record<string, unknown>[] = [], sleep: Record<string, unknown>[] = [];
     // Split wake-day sleep from activity so existing source/metric and date indexes apply.
-    const rows = this.db.prepare(`SELECT h.* FROM health_sources s CROSS JOIN health_samples h ON h.source_id=s.id
+    const rows = (weightOnly
+      ? this.db.prepare("SELECT h.* FROM health_sources s CROSS JOIN health_samples h ON h.source_id=s.id WHERE s.enabled=1 AND h.deleted=0 AND h.ignored=0 AND h.metric='weight' AND h.start_at>=? AND h.start_at<?").all(lower, upper)
+      : this.db.prepare(`SELECT h.* FROM health_sources s CROSS JOIN health_samples h ON h.source_id=s.id
       WHERE s.enabled=1 AND h.deleted=0 AND h.ignored=0
       AND h.metric='sleep' AND h.end_at>=? AND h.end_at<?
       UNION ALL
       SELECT h.* FROM health_samples h JOIN health_sources s ON s.id=h.source_id
       WHERE s.enabled=1 AND h.deleted=0 AND h.ignored=0
       AND h.metric<>'sleep' AND h.start_at>=? AND h.start_at<?`)
-      .all(lower, upper, lower, upper) as unknown as StoredSample[];
-    const relevant = rows.filter(row => this.localDay(row.metric === 'sleep' ? row.end_at : row.start_at) === date);
+      .all(lower, upper, lower, upper)) as unknown as StoredSample[];
+
     const result = {} as Record<HealthMetric, MetricSummary>;
     for (const metric of metrics) {
-      const candidates = relevant.filter(row => row.metric === metric);
-      const connections = groupSamples(candidates, row => row.source_id).sort(([ka, a], [kb, b]) => latestGroup(a, b) || ka.localeCompare(kb));
+      const candidates = rows.filter(row => row.metric === metric);
+      const connections = groupSamples(candidates, row => row.source_id).sort(([ka, a], [kb, b]) => rank(kb) - rank(ka) || latestGroup(a, b) || ka.localeCompare(kb));
       const connectionRows = connections[0]?.[1] ?? [];
-      const selectedSource = connectionRows.length ? this.source(connectionRows[0].source_id) : null;
-      const names: string[] = selectedSource ? JSON.parse(selectedSource.priority_names_json) : [];
+      const selectedSource = connectionRows.length ? byId.get(connectionRows[0].source_id) : null;
+      const names: string[] = selectedSource?.source_priority ?? [];
       const priority = (rows: StoredSample[]) => {
         const index = names.indexOf(rows[0].source_name);
         if (index >= 0) return 100 + names.length - index;
@@ -692,11 +836,29 @@ export class HealthService {
         original_source_name: null, record_kind: null, sample_count: 0, available_sources: connections.length, ignored_source_count: Math.max(0, connections.length - 1),
         coverage_start: null, coverage_end: null, coverage_complete: false, aggregation: 'missing', last_received_at: null, contributing_source_names: [], discarded_overlap_samples: discarded };
       if (!chosen.length) { result[metric] = empty; continue; }
-      const source = this.source(chosen[0].source_id);
+      const source = selectedSource!;
+      const incremental = source.kind === 'apple_health_incremental';
+      if (metric === 'workout' || (metric === 'sleep' && incremental)) {
+        const records = metric === 'workout' ? workouts : sleep;
+        for (const row of [...chosen].sort((a, b) => a.start_at.localeCompare(b.start_at))) {
+          const details = JSON.parse(row.details_json);
+          records.push(incremental ? details : {
+            date, start: row.start_at, end: row.end_at, activity: details.activity_type ?? null,
+            durationMinutes: row.value, source: row.source_name,
+          });
+        }
+      }
+      if (metric === 'heart_rate') {
+        const { avg, min, max } = JSON.parse(chosen[0].details_json);
+        Object.assign(empty, { avg, min, max });
+      }
       let value: number, aggregation: string;
       if (metric === 'weight') {
         value = [...chosen].sort((a, b) => b.end_at.localeCompare(a.end_at) || b.changed_seq - a.changed_seq || a.sample_key.localeCompare(b.sample_key))[0].value;
         aggregation = 'latest_measurement';
+      } else if (metric === 'sleep' && incremental) {
+        value = chosen.reduce((sum, row) => sum + row.original_value, 0) / 60;
+        aggregation = 'sum_asleep_minutes_wake_day';
       } else if (metric === 'sleep' && chosen[0].record_kind === 'sample') {
         const intervals = chosen.map(row => [Date.parse(row.start_at), Date.parse(row.end_at)]).sort((a, b) => a[0] - b[0]);
         let total = 0, start = intervals[0][0], end = intervals[0][1];
@@ -711,7 +873,7 @@ export class HealthService {
         coverage_end: chosen.reduce((v, row) => row.end_at > v ? row.end_at : v, chosen[0].end_at),
         last_received_at: source.last_received_at, aggregation, contributing_source_names: [...new Set(chosen.map(row => row.source_name))] };
     }
-    return { date, timezone: this.timezone, data_revision: this.version(), selection_policy: 'latest_connection_coverage_then_change_sequence; source_priority_then_watch_then_iphone; nonoverlapping_whole_samples', metrics: result };
+    return { metrics: result, workouts, sleep };
   }
 
   exportData(options: { includeSamples?: boolean; maxSamples?: number } = {}) {

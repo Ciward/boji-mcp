@@ -14,6 +14,7 @@ const expectedTools = new Map([
   ['boji_update_meal', 'health.write'],
   ['boji_delete_meal', 'health.write'],
   ['boji_restore_meal', 'health.write'],
+  ['boji_upsert_health_batch', 'health.write'],
   ['boji_get_summary', 'health.read'],
   ['boji_get_source_status', 'health.read'],
   ['boji_get_trends', 'health.read'],

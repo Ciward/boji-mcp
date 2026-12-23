@@ -4,8 +4,8 @@ import { prettyInstant } from '../model';
 import type { Api, Source } from '../types';
 import { EmptyState, ErrorNotice, Icon, Loading, Modal, useRemote } from './ui';
 
-export const sourceKinds = { apple_xml: 'Apple 健康 XML', health_auto_export: 'Health Auto Export', generic: '通用健康来源' } as const;
-const metricNames: Record<string, string> = { steps: '步数', step_count: '步数', heart_rate: '心率', weight: '体重', weight_kg: '体重', body_mass: '体重', sleep: '睡眠', active_energy: '活动能量', active_energy_kcal: '活动能量', basal_energy: '静息能量', resting_energy: '静息能量', resting_energy_kcal: '静息能量', workout: '锻炼', exercise: '运动', water: '饮水' };
+export const sourceKinds = { apple_xml: 'Apple 健康 XML', apple_health_incremental: 'Apple 健康增量同步', health_auto_export: 'Health Auto Export', generic: '通用健康来源' } as const;
+const metricNames: Record<string, string> = { steps: '步数', exercise_minutes: '锻炼时间', walking_running_distance: '步行与跑步距离', resting_heart_rate: '静息心率', heart_rate_variability: '心率变异性', walking_heart_rate_average: '步行平均心率', respiratory_rate: '呼吸频率', vo2_max: '最大摄氧量', blood_oxygen: '血氧', mindful_minutes: '正念时间',  step_count: '步数', heart_rate: '心率', weight: '体重', weight_kg: '体重', body_mass: '体重', sleep: '睡眠', active_energy: '活动能量', active_energy_kcal: '活动能量', basal_energy: '静息能量', resting_energy: '静息能量', resting_energy_kcal: '静息能量', workout: '锻炼', exercise: '运动', water: '饮水' };
 const countNames: Record<string, string> = { imported: '已导入', inserted: '新增', updated: '已更新', unchanged: '未变化', deleted: '已删除', skipped: '跳过', duplicates: '重复', duplicate: '重复', rejected: '未接收', supported: '已识别', unsupported_metrics: '忽略指标', data_revision: '数据版本', errors: '错误', total: '总计', parsed: '已解析', unsupported: '不支持的记录' };
 
 export default function Sources({ api, timezone, enabled, revision, onChanged }: { api: Api; timezone: string; enabled: boolean; revision: number; onChanged: () => void }) {

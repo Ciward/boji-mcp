@@ -53,7 +53,7 @@ export interface Trend { date: string; meal_count: number; totals: Nutrients }
 export interface Source {
   id: string;
   name: string;
-  kind: 'apple_xml' | 'health_auto_export' | 'generic';
+  kind: 'apple_xml' | 'apple_health_incremental' | 'health_auto_export' | 'generic';
   enabled: boolean;
   last_received_at: string | null;
   coverage_end: string | null;

@@ -1,6 +1,6 @@
-# Boji API 与数据模型（schema 2 / workflow 0.2.0）
+# Boji API 与数据模型
 
-HTTP API 前缀为 `/api/v1`。当前 npm 包版本为 `0.2.0`，`boji_get_context` 返回 `schema_version: 2`、`workflow_version: "0.2.0"`。本文件描述仓库中的接口契约，不代表任一线上实例已部署或已通过宿主验收。
+Web API 前缀为 `/api/v1`。通过 `boji_get_context` 读取实例的 `schema_version`、`workflow_version` 与账本时区。本文描述仓库中的接口契约，线上部署与宿主接入需分别验证。
 
 单用户实例以 SQLite 为规范账本，时间保存为 UTC ISO，日归属采用初始化时区（默认 Asia/Shanghai）。现有库改变时区会拒绝启动，须单独迁移历史日归属。
 
@@ -66,7 +66,10 @@ HTTP API 前缀为 `/api/v1`。当前 npm 包版本为 `0.2.0`，`boji_get_conte
 | POST | `/meals/:id/delete`、`/restore` | `{idempotency_key, expected_version}`，软删除或恢复 |
 | GET | `/meals/:id/history` | 餐食修订快照与操作者 |
 | GET | `/summary?date=YYYY-MM-DD` | 已记录营养合计、缺测及健康来源数据 |
-| GET | `/trends?days=7` | 最近 1–90 天记录；无记录日期为 `null` |
+| GET | `/trends?days=7` | 最近 1–90 天的营养与健康指标，缺测值保留为空 |
+| GET | `/sources` | 健康来源列表 `items`，含启用状态、覆盖范围与最近接收时间 |
+| POST | `/sources` | `{name, kind}` → `{source, token}`，令牌仅在创建时返回 |
+| POST | `/health/batch` | 与 `boji_upsert_health_batch` 共用增量请求与回执 |
 | GET | `/foods?query=&archived=false&limit=20&offset=0` | 搜索并分页返回 `items/total/has_more/next_offset` |
 | GET | `/foods/:id` | `{item}` 当前库条目和版本 |
 | GET | `/foods/:id/history` | 条目修订历史及每版快照 |
@@ -77,12 +80,28 @@ HTTP API 前缀为 `/api/v1`。当前 npm 包版本为 `0.2.0`，`boji_get_conte
 
 `/foods` 的 `query` 可空，`kind` 可选为 `food|dish`，`restaurant_name` 可选，`archived` 默认为 `false`，`limit` 为 1–50（默认 20），`offset` 为 0–100000 的整数分页偏移（默认 0）。省略可选筛选字段，不用空字符串代替 `kind` 或 `restaurant_name`。归档条目通过 `archived=true` 查询。
 
+## 健康增量与回读
+
+MCP 工具参数和 `POST /api/v1/health/batch` 请求体均为 `{idempotency_key, source_id?, daily?, workouts?, sleep?}`，至少有一条记录，每批跨度为 1–31 个本地日。设备使用 `POST /ingest/v1/:sourceId` 和对应 `apple_health_incremental` 来源的 Bearer token，按相同格式提交 JSON。字段、单位和去重规则见[健康接入契约](健康接入契约.md)，可复制的请求见[Grok Bot 同步示例](Grok-Bot-健康同步.md)。
+
+写入后检查 `persisted`、`replayed`、`inserted`、`updated`、`skipped`，并按 `source_id` 核对本批 `affected_start` 至 `affected_end`、来源 `coverage_start` 至 `coverage_end` 和最近接收时间 `last_received_at`。读接口由 REST 与 MCP 共用以下结果结构。
+
+| 读取入口 | 结果字段 |
+| --- | --- |
+| `GET /summary` 或 `boji_get_summary({date})` | `health.metrics.<指标>.value` 为日值，`health.metrics.heart_rate` 另含 `avg`、`min`、`max`。明细数组为 `health.workouts`、`health.sleep`，来源见 `health.sources`。最近体重 `health.latest_weight` 为 `{date, value, unit, source_id}` 或 `null`，按其自身日期解读 |
+| `GET /trends` 或 `boji_get_trends({days})` | `items[].health` 按指标名直接给出数值，如 `items[0].health.steps`，无需再取 `.value`。来源在顶层 `sources` |
+| `GET /sources` 或 `boji_get_source_status({})` | 按 `items[].id` 关联回执的 `source_id`。查询状态不会触发手机上传 |
+
 ## MCP 工具与幂等
 
-既有十个餐食/健康工具为：`boji_get_context`、`boji_record_meal`、`boji_get_meal`、`boji_list_meals`、`boji_update_meal`、`boji_delete_meal`、`boji_restore_meal`、`boji_get_summary`、`boji_get_source_status`、`boji_get_trends`。v0.2.0 食物库核心契约新增六个工具，合计 16 个核心工具：
+MCP 共 17 个工具。上下文与餐食使用 `boji_get_context`、`boji_record_meal`、`boji_get_meal`、`boji_list_meals`、`boji_update_meal`、`boji_delete_meal`、`boji_restore_meal`。健康与食物库工具如下。
 
 | 工具 | 权限 | 用途 |
 | --- | --- | --- |
+| `boji_upsert_health_batch` | `health.write` | 批量写入日指标、训练和睡眠 |
+| `boji_get_summary` | `health.read` | 按本地日期查看日汇总与明细 |
+| `boji_get_source_status` | `health.read` | 查看来源状态及数据覆盖 |
+| `boji_get_trends` | `health.read` | 查询最近 1–90 天趋势 |
 | `boji_search_food_library` | `health.read` | 按名称/别名、类型、餐厅和归档状态搜索；`limit` 默认为 20 |
 | `boji_get_food_library_item` | `health.read` | 按 `id` 读取当前版本；修改前先读取 |
 | `boji_record_food_library_item` | `health.write` | 新增基线，参数为 `{idempotency_key, item}` |
@@ -92,7 +111,7 @@ HTTP API 前缀为 `/api/v1`。当前 npm 包版本为 `0.2.0`，`boji_get_conte
 
 `boji_search_food_library` 参数为 `{query?, kind?, restaurant_name?, archived?, limit?, offset?}`：`query` 可空且默认 `""`，`kind` 可选为 `food|dish`，`restaurant_name` 可选，`archived` 默认 `false`，`limit` 为 1–50、默认 20，`offset` 为 0–100000、默认 0；`boji_get_food_library_item` 参数为 `{id}`。ID 为 UUID，版本为正整数。
 
-当前 MCP 共暴露 16 个工具；食物库历史可从 Web 查看或调用 REST `GET /foods/:id/history`。工具回执同时提供文本和结构化结果，错误须检查 `isError` 与结构化错误码；上文 400/409 是 REST HTTP 状态，MCP 返回对应领域错误码。入口不提供 SQL、Shell 或任意文件访问。主动调度、`run_checkin`、`complete_checkin`、原图传输与 iOS 尚未实现。
+食物库历史可从 Web 查看或调用 REST `GET /foods/:id/history`。工具回执同时提供文本和结构化结果，错误须检查 `isError` 与结构化错误码；上文 400/409 是 REST HTTP 状态，MCP 返回对应领域错误码。入口不提供 SQL、Shell 或任意文件访问。主动调度、`run_checkin`、`complete_checkin`、原图传输与 iOS 尚未实现。
 
 所有写入使用 `idempotency_key`，同一 key 只能重试相同内容；同键不同内容返回冲突。每次新逻辑写入使用新 key。`expected_version` 必须来自刚读取的当前版本；冲突后重新读取并合并，不用旧草稿覆盖。只有 `persisted: true` 才表示写入已持久化。
 

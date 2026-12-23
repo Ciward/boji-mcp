@@ -180,6 +180,10 @@ Boji 完整实现 **MCP Streamable HTTP + OAuth 2.1（PKCE S256 + DCR）**，一
 - 仅在收到 persisted:true 后回复已保存，并简要给出热量、蛋白质、主要假设与缺测项。
 ```
 
+### 3. 从 Grok Bot 同步 Apple 健康
+
+如果 Grok Bot 已能读取你授权的健康数据，并已连接 Boji MCP，可直接复制[中文同步指令](docs/implementation/Grok-Bot-健康同步.md)。它会按账本时区整理日指标、训练和睡眠，每批最多 31 天，调用 `boji_upsert_health_batch` 后回读日汇总。Boji 的读写授权不包含手机端的健康数据权限。
+
 ---
 
 ## 🖼️ 界面预览
@@ -205,11 +209,11 @@ Boji 完整实现 **MCP Streamable HTTP + OAuth 2.1（PKCE S256 + DCR）**，一
 flowchart LR
     AI["ChatGPT / Gemini / Claude / Cursor"] -- "MCP (Streamable HTTP + OAuth 2.1)" --> Server["Boji 单体服务\nNode.js + Express"]
     Web["手机 / 电脑浏览器"] -- "Cookie + CSRF" --> Server
-    Health["Apple Health XML / Health Auto Export"] -- "导入 / Bearer Ingest" --> Server
+    Health["Apple Health XML / Health Auto Export / 增量 JSON"] -- "导入 / Bearer Ingest" --> Server
     Server --> Store["SQLite 单文件账本\n餐食 · 历史 · 食物库 · 健康指标 · 授权"]
 ```
 
-- **16 个结构化 MCP 工具**：覆盖上下文、餐食增删改查/回收站恢复、日汇总、1–90 天趋势、健康来源状态，以及个性化食物库全套检索与维护（均带幂等键与乐观锁版本控制）。
+- **17 个结构化 MCP 工具**覆盖上下文、餐食与食物库管理、健康批量写入、来源状态、日汇总和 1–90 天趋势。写入使用幂等键，修改餐食和食物库时还需核对版本。
 - **Apple Health 集成**：支持大体积 `export.xml` 本地流式导入（内置防 XXE 安全解析与 Watch/iPhone 多设备防双计去重），也支持 **Health Auto Export** 自动 HTTP 推送步数、活动/静息能量、体重与睡眠。
 - **清晰的边界**：单人自托管账本，不调用外部模型 API、不存储照片原图、不做医疗诊断；当前无原生 iOS App 或服务端内置定时提醒。
 

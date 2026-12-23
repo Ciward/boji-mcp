@@ -1,3 +1,5 @@
+import { appleBatchSchema } from './apple-health.js';
+import type { HealthService } from './health.js';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { randomUUID,createHash } from 'node:crypto';
 import { mkdirSync,chmodSync } from 'node:fs';
@@ -67,6 +69,15 @@ export class Store {
       if(row){if(row.fingerprint!==fingerprint)throw new AppError(409,'idempotency_conflict','此请求编号已用于其他内容；新操作请使用新编号');return {...JSON.parse(row.result as string),replayed:true};}
       const result=fn();this.db.prepare('INSERT INTO operations VALUES(?,?,?,?)').run(key,fingerprint,JSON.stringify(result),new Date().toISOString());return result;
     });
+  }
+  upsertHealthBatch(health:HealthService,input:unknown,bridgeId?:string) {
+    const parsed=appleBatchSchema.parse(input);
+    if(bridgeId && parsed.source_id && parsed.source_id!==bridgeId)throw new AppError(400,'source_mismatch','来源与上传地址不符');
+    const batch=bridgeId?{...parsed,source_id:bridgeId}:parsed;
+    // A source token must not reserve or probe another principal's operation keys.
+    const key=bridgeId?`bridge/${bridgeId}/${batch.idempotency_key}`:batch.idempotency_key;
+    const receipt=this.operation(key,{action:'upsert_health_batch',batch},()=>health.ingestAppleBatch(batch));
+    return health.appleReceipt(receipt);
   }
   private writeHistory(meal:Meal,operation:string,actor:string){this.db.prepare('INSERT INTO meal_history VALUES(?,?,?,?,?,?)').run(meal.id,meal.version,operation,actor,meal.updated_at,JSON.stringify(meal));this.bump();}
   createMeal(input:unknown,actor='web') {

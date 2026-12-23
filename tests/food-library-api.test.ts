@@ -140,12 +140,12 @@ test('food library shares MCP/REST provenance, optimistic versions, archive hist
   const expectedScopes: Record<string, string> = {
     boji_get_context: 'health.read', boji_record_meal: 'health.write', boji_get_meal: 'health.read', boji_list_meals: 'health.read',
     boji_update_meal: 'health.write', boji_delete_meal: 'health.write', boji_restore_meal: 'health.write',
-    boji_get_summary: 'health.read', boji_get_source_status: 'health.read', boji_get_trends: 'health.read',
+    boji_upsert_health_batch: 'health.write', boji_get_summary: 'health.read', boji_get_source_status: 'health.read', boji_get_trends: 'health.read',
     boji_search_food_library: 'health.read', boji_get_food_library_item: 'health.read', boji_record_food_library_item: 'health.write',
     boji_update_food_library_item: 'health.write', boji_delete_food_library_item: 'health.write', boji_restore_food_library_item: 'health.write',
   };
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 16);
+  assert.equal(tools.length, 17);
   assert.deepEqual(new Set(tools.map(tool => tool.name)), new Set(Object.keys(expectedScopes)));
   for (const tool of tools) {
     const required = [{ type: 'oauth2', scopes: [expectedScopes[tool.name]] }];
@@ -153,7 +153,7 @@ test('food library shares MCP/REST provenance, optimistic versions, archive hist
     assert.equal(tool.annotations?.readOnlyHint, expectedScopes[tool.name] === 'health.read', tool.name);
   }
   const wire = await f.wireTools(client);
-  assert.equal(wire.result.tools.length, 16);
+  assert.equal(wire.result.tools.length, 17);
   assert.deepEqual(new Set(wire.result.tools.map(tool => tool.name)), new Set(Object.keys(expectedScopes)));
   for (const tool of wire.result.tools) {
     const required = [{ type: 'oauth2', scopes: [expectedScopes[tool.name]] }];

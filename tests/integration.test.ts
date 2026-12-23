@@ -36,11 +36,11 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
   }
   const tokens=await authorize(requestedScope);
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+tokens.access_token}}}));
-  const tools=await client.listTools();assert.equal(tools.tools.length,16);
+  const tools=await client.listTools();assert.equal(tools.tools.length,17);
   const listed=await call('/mcp',{jsonrpc:'2.0',id:'permissions',method:'tools/list'},{Authorization:'Bearer '+tokens.access_token,Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'});
   assert.equal(listed.status,200);
   const wireTools=(await listed.json()).result.tools as Array<{name:string;securitySchemes:unknown;_meta:{securitySchemes:unknown};annotations:{readOnlyHint:boolean}}>;
-  const expectedToolScopes:Record<string,string>={boji_get_context:'health.read',boji_record_meal:'health.write',boji_get_meal:'health.read',boji_list_meals:'health.read',boji_update_meal:'health.write',boji_delete_meal:'health.write',boji_restore_meal:'health.write',boji_get_summary:'health.read',boji_get_source_status:'health.read',boji_get_trends:'health.read',boji_search_food_library:'health.read',boji_get_food_library_item:'health.read',boji_record_food_library_item:'health.write',boji_update_food_library_item:'health.write',boji_delete_food_library_item:'health.write',boji_restore_food_library_item:'health.write'};
+  const expectedToolScopes:Record<string,string>={boji_get_context:'health.read',boji_record_meal:'health.write',boji_get_meal:'health.read',boji_list_meals:'health.read',boji_update_meal:'health.write',boji_delete_meal:'health.write',boji_restore_meal:'health.write',boji_upsert_health_batch:'health.write',boji_get_summary:'health.read',boji_get_source_status:'health.read',boji_get_trends:'health.read',boji_search_food_library:'health.read',boji_get_food_library_item:'health.read',boji_record_food_library_item:'health.write',boji_update_food_library_item:'health.write',boji_delete_food_library_item:'health.write',boji_restore_food_library_item:'health.write'};
   assert.deepEqual(new Set(wireTools.map(tool=>tool.name)),new Set(Object.keys(expectedToolScopes)));
   assert.equal(wireTools.length,Object.keys(expectedToolScopes).length);
   for(const tool of wireTools){
@@ -49,6 +49,56 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
    assert.deepEqual(tool._meta!.securitySchemes,required,tool.name+' compatibility permissions');
   }
   const context=await client.callTool({name:'boji_get_context',arguments:{}});assert.equal((context.structuredContent as any).timezone,'Asia/Shanghai');
+  const appleTool=tools.tools.find(tool=>tool.name==='boji_upsert_health_batch')!;
+  assert.equal(appleTool.annotations?.idempotentHint,true);
+  assert.equal(appleTool.annotations?.readOnlyHint,false);
+  const schema=appleTool.inputSchema as any;
+  assert.deepEqual(schema.required,['idempotency_key']);
+  assert.equal(schema.additionalProperties,false);
+  assert.equal(schema.properties.daily.maxItems,31);
+  for(const key of ['daily','workouts','sleep'])assert.equal(schema.properties[key].items.additionalProperties,false);
+  const today=(context.structuredContent as any).today;
+  const batch={idempotency_key:'sdk-apple-batch',daily:[{date:today,steps:1543,active_energy:70,exercise_minutes:10,
+   walking_running_distance:1110,heart_rate:{avg:70,min:55,max:142},resting_heart_rate:59,heart_rate_variability:43,
+   walking_heart_rate_average:90,respiratory_rate:15,vo2_max:40,weight:68,blood_oxygen:97,mindful_minutes:0}]};
+  for(const field of Object.keys(batch.daily[0]))assert.ok(schema.properties.daily.items.properties[field],field);
+  const appleCall=(args:Record<string,unknown>)=>client.callTool({name:appleTool.name,arguments:args});
+  for(const bad of [{...batch,extra:1},{...batch,daily:[{date:today,steps:'1543'}]},{...batch,daily:[]}]){
+   assert.equal((await appleCall(bad)).isError,true);
+  }
+  const received=(await appleCall(batch)).structuredContent as any;
+  assert.equal(received.persisted,true);
+  assert.equal(received.inserted,13);
+  const webHeaders={Cookie:cookie,Origin:base,'X-CSRF-Token':csrf};
+  assert.equal((await call('/api/v1/health/batch',batch,{Cookie:cookie})).status,403);
+  const repeat=await (await call('/api/v1/health/batch',batch,webHeaders)).json();
+  assert.equal(repeat.replayed,true);
+  assert.equal(repeat.skipped,13);
+  assert.equal((await call('/api/v1/health/batch',{...batch,daily:[{date:today,steps:1}]},webHeaders)).status,409);
+  const sourceStatus=(await client.callTool({name:'boji_get_source_status',arguments:{}})).structuredContent as any;
+  assert.equal(sourceStatus.items[0].last_received_at,received.last_received_at);
+  assert.equal(sourceStatus.items[0].coverage_end,received.coverage_end);
+  assert.equal(sourceStatus.items[0].id,received.source_id);
+  assert.ok(!JSON.stringify(sourceStatus).includes('token_hash'));
+  const summaryHealth=((await client.callTool({name:'boji_get_summary',arguments:{date:today}})).structuredContent as any).health;
+  assert.equal(summaryHealth.metrics.steps.value,1543);
+  assert.equal(summaryHealth.metrics.heart_rate.avg,70);
+  assert.equal(summaryHealth.metrics.heart_rate.min,55);
+  assert.equal(summaryHealth.metrics.heart_rate.max,142);
+  assert.equal(summaryHealth.latest_weight.date,today);
+  assert.equal(summaryHealth.sources[0].last_received_at,received.last_received_at);
+  const trends=(await client.callTool({name:'boji_get_trends',arguments:{days:1}})).structuredContent as any;
+  assert.equal(trends.items[0].health.steps,1543);
+  assert.equal(trends.items[0].health.mindful_minutes,0);
+  assert.equal(trends.sources[0].coverage_start,received.coverage_start);
+  const device=await (await call('/api/v1/sources',{name:'Bridge',kind:'apple_health_incremental'},webHeaders)).json();
+  const devicePath='/ingest/v1/'+device.source.id,deviceHeaders={Authorization:'Bearer '+device.token};
+  assert.equal((await call(devicePath,batch)).status,401);
+  assert.equal((await call(devicePath,{...batch,source_id:received.source_id},deviceHeaders)).status,400);
+  const pushed=await (await call(devicePath,batch,deviceHeaders)).json();
+  assert.equal(pushed.inserted,13);
+  assert.equal(pushed.source_id,device.source.id);
+  assert.equal((await (await call(devicePath,batch,deviceHeaders)).json()).replayed,true);
   // Expire only this isolated test token and renew via the actual SDK's OAuth provider.
   store.db.prepare('UPDATE auth_access_tokens SET expires_at = ? WHERE token_hash = ?').run(Math.floor(Date.now()/1000)-1,createHash('sha256').update(tokens.access_token).digest('hex'));
   let currentTokens={...tokens,issuer:base},refreshes=0;
@@ -107,6 +157,7 @@ test('OAuth + actual MCP SDK + browser API share one durable ledger and enforce 
   try{
    const before=store.db.prepare('SELECT count(*) AS n FROM meals').get()!.n;
    for(const [name,arguments_] of [
+    ['boji_upsert_health_batch',{...batch,source_id:received.source_id,idempotency_key:'readonly-apple-denied'}],
     ['boji_record_meal',{idempotency_key:'readonly-must-not-write',meal}],
     ['boji_update_meal',{id:record.id,idempotency_key:'readonly-must-not-update',expected_version:4,meal}],
     ['boji_delete_meal',{id:record.id,idempotency_key:'readonly-must-not-delete',expected_version:4}],

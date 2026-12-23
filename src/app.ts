@@ -43,7 +43,7 @@ export function createApp(config:Config,store=new Store(join(config.dataDir,'boj
   api.post('/meals/:id/restore',(req,res)=>res.json(store.changeState(req.params.id,req.body,true)));
   api.get('/meals/:id/history',(req,res)=>res.json(store.history(req.params.id)));
   api.get('/summary',(req,res)=>{const date=dateSchema.parse(req.query.date??store.context().today);res.json({...store.summary(date),health:health.dailySummary(date)});});
-  api.get('/trends',(req,res)=>res.json(store.trends(Number(req.query.days??7))));
+  api.get('/trends',(req,res)=>res.json(health.withTrends(store.trends(Number(req.query.days??7)))));
   api.get('/foods',(req,res)=>res.json(store.searchFoodLibrary(foodLibrarySearchSchema.parse({query:req.query.query??'',kind:req.query.kind,restaurant_name:req.query.restaurant_name,archived:req.query.archived==='true',limit:Number(req.query.limit??20),offset:Number(req.query.offset??0)}))));
   api.post('/foods',(req,res)=>res.status(201).json(store.recordFoodLibrary(req.body)));
   api.get('/foods/:id/history',(req,res)=>res.json(store.foodLibraryHistory(req.params.id)));
@@ -51,6 +51,7 @@ export function createApp(config:Config,store=new Store(join(config.dataDir,'boj
   api.put('/foods/:id',(req,res)=>res.json(store.updateFoodLibrary(req.params.id,req.body)));
   api.post('/foods/:id/delete',(req,res)=>res.json(store.changeFoodLibraryState(req.params.id,req.body,false)));
   api.post('/foods/:id/restore',(req,res)=>res.json(store.changeFoodLibraryState(req.params.id,req.body,true)));
+  api.post('/health/batch',(req,res)=>res.json(store.upsertHealthBatch(health,req.body)));
   api.get('/sources',(_req,res)=>res.json(health.listSources()));
   api.post('/sources',(req,res)=>res.status(201).json(health.createSource(req.body)));
   const toggleSource: express.RequestHandler = (req, res) => res.json({source:health.setSourceEnabled(String(req.params.id),z.object({enabled:z.boolean()}).strict().parse(req.body).enabled)});
@@ -70,6 +71,7 @@ export function createApp(config:Config,store=new Store(join(config.dataDir,'boj
     const source=health.listSources().items.find((s:any)=>s.id===req.params.sourceId);
     if(!source)throw new AppError(404,'not_found','来源不存在');
     if(source.kind==='apple_xml')throw new AppError(400,'use_xml_import','XML 请在登录后的数据源页面导入');
+    if(source.kind==='apple_health_incremental')return res.json(store.upsertHealthBatch(health,req.body,source.id));
     res.json(source.kind==='health_auto_export'?health.ingestAutoExport(source.id,req.body):health.ingestGeneric(source.id,req.body));
   });
   app.use(['/api','/ingest','/oauth','/.well-known'],(_req,res)=>res.status(404).json({error:{code:'not_found',message:'接口不存在'}}));
