@@ -1,8 +1,8 @@
 <div align="center">
 
-# 🥣 Boji · 把你的 AI 变成私人饮食与健康账本
+# 🥣 Boji（薄肌）· 把你的 AI 变成私人饮食与健康账本
 
-**别再单独下载热量 App 了。把餐食照片发给每天已经在用的 ChatGPT / Gemini / Claude / Cursor，Boji 替你记进自己的可修正健康账本。**
+**践行「薄肌理论」，别再单独下载热量 App 了。把餐食照片发给每天已经在用的 ChatGPT / Gemini / Claude / Cursor，Boji 替你记进自己的可修正健康账本。**
 
 [![Release](https://img.shields.io/github/v/release/Ciward/boji-mcp?style=flat-square&color=426EAE)](https://github.com/Ciward/boji-mcp/releases)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20OAuth%202.1-805975?style=flat-square)](docs/implementation/授权契约.md)
@@ -11,7 +11,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-555555?style=flat-square)](LICENSE)
 [![Sponsor: TokenLab](https://img.shields.io/badge/Sponsor-TokenLab%20AI%20Gateway-0D1830?style=flat-square)](https://ai.tokenlab.pro/?utm_source=github&utm_medium=badge_zh&utm_campaign=boji-mcp)
 
-[English](README.md) · [60 秒上手](#-最快上手路径) · [客户端接入](#-支持的-ai-客户端与提示词) · [界面预览](#-界面预览) · [赞助商](#-赞助商) · [项目详解](docs/项目详解.md)
+[English](README.md) · [真实使用实拍](#-真实日常使用实拍) · [60 秒上手](#-最快上手路径) · [客户端接入](#-支持的-ai-客户端与提示词) · [界面预览](#-界面预览) · [赞助商](#-赞助商) · [项目详解](docs/项目详解.md)
 
 </div>
 
@@ -46,7 +46,34 @@
 | **反伪精确与透明性** | 看不清的微量营养也硬凑精确小数 | **未知保留 `null`，绝不用 `0` 冒充缺测**；每项食物明确保存证据类型、可信度与份量假设 |
 | **数据主权与多端协同** | 数据锁死在单一 App | **单文件 SQLite 自托管**（常驻仅占 ~65 MiB 内存），多个 AI 助手可同时连同一本账，随时导出与在线备份 |
 
-> 📊 **作者连续 60+ 天真实自用数据**：持续记录活跃率 > 92%，日均 2.6 顿，**100% 写入通过 AI 对话（MCP）完成**；沉淀 50+ 条个人核验食物库后，**约 1/3 的食物直接命中复用**，**超过 20% 的食物用到了“实际食用比例”修正**；ChatGPT、Gemini、Cursor 长期并发在线零掉线。
+> 📊 **作者按「薄肌理论」连续 60+ 天真实自用数据**：持续记录活跃率 > 92%，日均 2.6 顿，**100% 写入通过 AI 对话（MCP）完成**；沉淀 50+ 条个人核验食物库后，**约 1/3 的食物直接命中复用**，**超过 20% 的食物用到了“实际食用比例”修正**；ChatGPT、Gemini、Cursor 长期并发在线零掉线。
+
+---
+
+## 📸 真实日常使用实拍
+
+以下均为作者日常真实使用截屏（同一本 Boji 账本同时接入 ChatGPT 与个人 AI 助手）：
+
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-before-after-leftovers.jpg" alt="餐前餐后双图对比自动扣除剩余" />
+      <p align="center"><strong>餐前 + 餐后双图扣减</strong><br />直接发餐前和餐后两张图，AI 自动扣除剩饭与剩余汤底，共享菜品按两人均分。</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-order-split.jpg" alt="点单截图加餐桌实拍双人分摊防重复" />
+      <p align="center"><strong>订单 + 实拍防重复分摊</strong><br />同时发必胜客点单截图和餐桌照片，自动按两人均分且不会重复计入取出的披萨。</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-text-backfill.jpg" alt="一句话补记昨日晚餐并复用个人食物库" />
+      <p align="center"><strong>一句话补记 + 复用食物库</strong><br />随口补记昨晚牛奶与三文鱼，AI 自动识别日期、复用山姆食物库基线并汇总全天。</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-dinner-advice.jpg" alt="结合 Apple Health 训练消耗与 Boji 今日摄入推荐晚餐" />
+      <p align="center"><strong>联动训练消耗推荐晚餐</strong><br />问一句“今晚吃什么”，AI 结合 Apple Health 训练消耗（867 kcal）与 Boji 已摄入给出高蛋白低脂晚餐方案。</p>
+    </td>
+  </tr>
+</table>
 
 ---
 

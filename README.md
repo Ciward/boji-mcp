@@ -11,7 +11,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-555555?style=flat-square)](LICENSE)
 [![Sponsor: TokenLab](https://img.shields.io/badge/Sponsor-TokenLab%20AI%20Gateway-0D1830?style=flat-square)](https://ai.tokenlab.pro/?utm_source=github&utm_medium=badge&utm_campaign=boji-mcp)
 
-[简体中文](README.zh-CN.md) · [60-Second Quickstart](#-fastest-onboarding-paths) · [AI Clients & Prompt](#-supported-ai-clients--system-prompt) · [Screenshots](#-interface-preview) · [Sponsor](#-sponsor)
+[简体中文](README.zh-CN.md) · [Real-World Usage](#-real-world-usage) · [60-Second Quickstart](#-fastest-onboarding-paths) · [AI Clients & Prompt](#-supported-ai-clients--system-prompt) · [Web UI](#-interface-preview) · [Sponsor](#-sponsor)
 
 </div>
 
@@ -47,6 +47,33 @@
 | **True data ownership** | Locked inside a proprietary silo | **Single-file SQLite** (~65 MiB RAM at idle). Connect multiple AI hosts to one ledger; export JSON or run online SQLite backups anytime |
 
 > 📊 **Dogfooded daily for 60+ days**: >92% active-day consistency (~2.6 meals/day), **100% of writes done via AI chat (MCP)**; after building 50+ verified food library entries, **~1 in 3 logged items directly reuses a saved baseline** and **>20% use partial `consumed_fraction` revisions**; ChatGPT, Gemini, and Cursor stay connected concurrently with zero auth drops.
+
+---
+
+## 📸 Real-World Usage
+
+Unedited mobile screenshots from daily production use — across ChatGPT and a personal AI agent connected to the same Boji MCP ledger:
+
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-before-after-leftovers.jpg" alt="Before and after meal photos automatically deducting leftovers" />
+      <p align="center"><strong>Before &amp; After Leftovers</strong><br />Send pre-meal + post-meal photos; AI deducts leftover rice/soup and splits shared dishes automatically.</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-order-split.jpg" alt="Order receipt plus table photo split for two without double counting" />
+      <p align="center"><strong>Receipt + Table Split</strong><br />Send delivery order screenshot + table photo for 2 people; AI splits portions and avoids double-counting.</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-text-backfill.jpg" alt="One-line text backfill reusing personal food library" />
+      <p align="center"><strong>One-Line Backfill</strong><br />Text yesterday's dinner; AI resolves the date, reuses saved Sam's Club baselines, and rolls up the full day.</p>
+    </td>
+    <td width="25%" valign="top">
+      <img src="docs/assets/usage-dinner-advice.jpg" alt="Dinner recommendation combining Apple Health workout burn and Boji intake" />
+      <p align="center"><strong>Health + Diet Coaching</strong><br />Ask "What should I eat tonight?" — AI reads Apple Health burn (867 kcal / 76 min) + Boji intake to suggest dinner.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
